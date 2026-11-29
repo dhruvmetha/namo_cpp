@@ -960,7 +960,7 @@ With equal training states SPAR still solves in fewer calls, with the widest gap
 
 ## 2026-11-29: MORE's own network at SPAR's simulator budget, all four searches
 
-MORE's PushNet (faithful port of arc-l/more `70402c0`, MORE's tree labels, loss and schedule) trained on the 24.6M-call cut of MORE's own collection, 3 seeds; frozen one-keyhole 600 at 1 mm, all 600 problems, 3000-call cap, 2 pushes, CPU. Median calls, 1-push easy / medium / hard then 2-push easy / medium / hard. Card [EXP-2026-11-24](log/EXP-2026-11-24-more-faithful.md), registry `more-faithful-pushnet-keyhole600-1mm-v1`.
+MORE's PushNet (faithful port of arc-l/more `70402c0`, MORE's tree labels, loss and schedule) trained on the 24.6M-call cut of MORE's own collection, 3 seeds; frozen one-keyhole 600 at 1 mm, all 600 problems, 3000-call cap, 2 pushes, CPU. Median calls over all runs, seeds pooled, 1-push easy / medium / hard then 2-push easy / medium / hard. Card [EXP-2026-11-24](log/EXP-2026-11-24-more-faithful.md), registry `more-faithful-pushnet-keyhole600-1mm-v1`.
 
 | arm | 1-push | 2-push | 2-push hard within 30 calls |
 |---|---|---|---|
@@ -988,4 +988,4 @@ MORE's own deploy loop (50 search iterations, execute the best push, search agai
 | 2-push medium | 6 | 13 | 74.5 | 97 / 0 / 3, p = 2.6e-25 |
 | 2-push hard | 15 | 103.5 | 158 | 89 / 2 / 9, p = 1.1e-17 |
 
-MORE as written is the weakest MORE: each 50-iteration search spends its calls before the first push executes, and the loop can end after two pushes without an opening (2-push hard 68.7% solved by 3000 calls). It is behind Random on 2-push easy and medium. MORE's search with the verifier stop stays the strongest MORE and the one SPAR is compared with in the headline.
+Medians here are per-problem medians over seeds, as in the card. MORE as written is the weakest of the three MORE searches (the network alone is weaker still on 2-push): each 50-iteration search spends its calls before the first push executes, and the loop can end after two pushes without an opening (2-push hard 68.7% solved by 3000 calls). It is behind Random on 2-push easy and medium. MORE's search with the verifier stop and PushNet in best-first stay the two strongest MORE arms, level except on 1-push easy, where best-first is ahead; the headline compares SPAR with the verifier-stop search.
