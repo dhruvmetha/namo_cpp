@@ -974,3 +974,18 @@ MORE's PushNet (faithful port of arc-l/more `70402c0`, MORE's tree labels, loss 
 Every PushNet arm takes more calls than the best model per problem on all six tiers. MORE's search with the verifier stop and PushNet in best-first beat Random on all six; MORE as written ties Random over all problems (p = 0.86) and loses on 2-push easy and medium.
 
 Equal-states comparison ([EXP-2026-11-27](log/EXP-2026-11-27-more-spar-equal-rooms.md)) now on all 600 problems after the five arrakis problems ran: SPAR fewer / same / more calls than MORE's search, 1-push 29 / 67 / 4, 27 / 58 / 15 (p = 0.088), 57 / 22 / 21; 2-push 50 / 24 / 26, 72 / 9 / 19, 73 / 4 / 23 (p = 3.1e-7); 2-push hard median 15 against 103.5. No verdict changes.
+
+## 2026-11-29: MORE as written on the same training states as SPAR
+
+MORE's own deploy loop (50 search iterations, execute the best push, search again; at most 2 pushes) with the equal-states PushNet, the same reward as every MORE arm; frozen one-keyhole 600 at 1 mm, all 600 problems, 3 seeds, GPU rows (calls compared only). Card [EXP-2026-11-27](log/EXP-2026-11-27-more-spar-equal-rooms.md), registry `more-equal-states-keyhole600-1mm-gpu-v1`.
+
+| tier | SPAR median calls | MORE search (verifier stop) | MORE as written | SPAR vs MORE as written, fewer / same / more |
+|---|---|---|---|---|
+| 1-push easy | 1 | 1 | 1 | 29 / 67 / 4, p = 1.1e-5 |
+| 1-push medium | 1 | 1 | 1 | 28 / 57 / 15, p = 0.066 |
+| 1-push hard | 2 | 3 | 5 | 63 / 20 / 17, p = 2.3e-7 |
+| 2-push easy | 3 | 4 | 60.5 | 98 / 1 / 1, p = 3.2e-28 |
+| 2-push medium | 6 | 13 | 74.5 | 97 / 0 / 3, p = 2.6e-25 |
+| 2-push hard | 15 | 103.5 | 158 | 89 / 2 / 9, p = 1.1e-17 |
+
+MORE as written is the weakest MORE: each 50-iteration search spends its calls before the first push executes, and the loop can end after two pushes without an opening (2-push hard 68.7% solved by 3000 calls). It is behind Random on 2-push easy and medium. MORE's search with the verifier stop stays the strongest MORE and the one SPAR is compared with in the headline.
