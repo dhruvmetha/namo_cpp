@@ -1,8 +1,8 @@
 ---
 type: experiment
-status: running
+status: done
 created: 2026-11-24
-updated: 2026-11-24
+updated: 2026-11-29
 metric: "Frozen one-keyhole 600 at 1 mm, 3000-call cap: solved within 1, 5, 30, 100 and 3000 simulator calls and median calls, split by horizon (1-push/2-push) and certificate tier (easy/medium/hard), for MORE's network and our EdgeCrossAttn (both trained on MORE's labels, loss and schedule at SPAR's simulator-call budget) under MORE's deploy search (protocol and native stopping), MORE's network-only policy (ppn) and our best-first search; against the best model (hy5u-no-family-local-edge-keyhole600-1mm-v1) and Random, with per-problem paired fewer-vs-more call counts."
 tags:
   - experiment
@@ -97,3 +97,24 @@ Report text fix. `eval/report/build_report.sh` said the best model's rows ran on
 **Result, learning curve** (Amarel Gold 6230R, PushNet seed 1, 15 arms × 595 problems, binding `cc2d2e9e`, all guards passed; `eval_lc_amarel/report/report_lc.md` and `plots_lc/learning_curve.png`, built by `report_more_learning_curve.py` from merged branch `more/lc-report`). More data helps MORE's network once, from 1.5M to 3M simulator calls, and not after. 3M against 1.5M, fewer / same / more calls per problem over all 595: MORE search with the protocol stop 253/174/168 (p = 4e-5), best-first 246/187/162 (p = 4e-5), ppn 78/469/48 (p = 0.01). Both horizons gain: MORE search 1-push p = 0.025 and 2-push p = 7e-4, best-first p = 0.001 and 0.007. Under MORE search the gain sits in 1-push medium and hard (p = 0.029 each) and 2-push medium and hard (p = 0.011, 0.021); both easy tiers stay flat (p = 0.3, 0.44). Held-out correlation goes 0.710 to 0.799. Each later doubling is flat on all problems: 6M vs 3M p = 0.26 (MORE search) and 0.19 (best-first), with more problems worse than better in both; 12M vs 6M p = 0.24 and 0.14; 24.6M vs 12M p = 0.078 and 0.57. Held-out correlation 0.788, 0.812, 0.813. Median calls on 2-push hard, 1.5M / 3M / 6M / 12M / 24.6M: MORE search 162 / 116 / 133 / 73 / 118, best-first 142 / 95 / 125 / 103 / 94; all problems solved within 30 calls, MORE search 73.9 / 78.7 / 79.0 / 79.2 / 78.7%, best-first 75.8 / 78.2 / 79.8 / 80.0 / 80.0%. Three of about 108 later cells fall under p = 0.05 (2-push easy at 12M vs 6M under both searches, 1-push easy at 24.6M vs 12M under MORE search), about what chance gives. 2-push hard solved within 30 calls under MORE search creeps 19 / 26 / 26 / 28 / 32%, but no step after 3M passes the sign test (p = 0.92, 0.84, 0.68) and best-first does not show it (29 / 25 / 25 / 24 / 34%). Every searched arm beats Random on all problems (p from 6.5e-17 at 1.5M to 1.1e-36), with Tri-An's Random rows from another machine type. One training seed per point, and these Amarel rows are not paired with the CS rows (the two clusters disagree on about 4% of problems).
 
 So MORE's network is not short of data at 24.6M calls. Its curve flattens at 3M, about an eighth of the budget. Training it on the whole 43.1M-call collection (all 85,689 rooms) would not be expected to change the comparison, and it is not run.
+
+The problem-539 rerun (`1449931`, rlab3, 8 threads) finished on 2026-11-27 at 23:52: MORE search with the protocol stop, seeds 1 and 3, both unsolved at the 3000-call cap. All 12 PushNet arms then had 600 problems (7,200 rows: 7,140 CS, 60 arrakis), and `build_report.sh pushnet` and `all` ran on 2026-11-29 (`eval/report/report_pushnet.md`, `report.md`).
+
+## Result
+
+**MORE's own network (PushNet) on MORE's labels, loss and schedule, 24.6M-call cut, 600 problems** (`eval/report/report_pushnet.md`). Median calls to solve, 1-push easy / medium / hard then 2-push easy / medium / hard, three seeds pooled:
+
+| arm | 1-push | 2-push | 2-push hard within 30 calls | 2-push hard by 3000 |
+|---|---|---|---|---|
+| best model (`hy5u-no-family-local-edge-keyhole600-1mm-v1`) | 1 / 1 / 2 | 2 / 4 / 14 | 63.0% | 98.0% |
+| MORE search, stop at the first verified opening | 1 / 1 / 3 | 4 / 12.5 / 96.5 | 32.3% | 94.7% |
+| MORE search as written (50 iterations, execute, search again) | 1 / 1 / 5 | 58 / 66 / 152.5 | 2.0% | 67.3% |
+| PushNet in our best-first search | 1 / 1 / 3 | 5 / 14 / 98.5 | 32.0% | 95.7% |
+| PushNet alone (ppn, at most 2 pushes) | 1 / 1 / >3000 | >3000 for all three | 2.7% | 2.7% |
+| Random | 1 / 4 / 9 | 9.5 / 37 / 355 | 9.2% | 94.2% |
+
+First push right on 1-push easy / medium / hard: PushNet 85.3 / 66.0 / 26.0%, MORE search 75.7 / 62.0 / 26.3% (its first call is not always the network's top push), best model 97.3 / 83.7 / 49.0%, Random 54.0 / 13.8 / 2.8%.
+
+Per problem against the best model (median calls over seeds, fewer / same / more, sign test), every PushNet arm takes more calls on all six tiers: MORE search from 0 / 78 / 22 (1-push easy, p = 4.8e-7) to 19 / 4 / 77 (2-push hard, p = 1.9e-9); best-first from 0 / 90 / 10 (p = 0.002) to 13 / 2 / 85 (p = 4e-14). Against Random, MORE search with the protocol stop and best-first are ahead on all six tiers (p ≤ 0.033 and ≤ 0.0018). MORE as written is ahead on the three 1-push tiers, behind on 2-push easy (4 / 0 / 96) and medium (28 / 0 / 72), level on 2-push hard (p = 0.54), and level with Random over all 600 problems (268 / 59 / 273, p = 0.86). The network alone is behind Random on all three 2-push tiers.
+
+So with MORE's own network, labels and training, its search with our verifier stop is the strongest MORE: it beats Random everywhere and loses to the best model everywhere, most on 2-push hard (96.5 calls against 14). Our best-first search does no better with the same network, and MORE's own deploy loop does much worse on 2-push, because each 50-iteration search commits to one push before seeing its outcome. Follow-ups: [EXP-2026-11-27](EXP-2026-11-27-more-spar-equal-rooms.md) (both methods on the same training states) and [EXP-2026-11-29](EXP-2026-11-29-more-shaped-reward.md) (MORE's reward shaping restored).

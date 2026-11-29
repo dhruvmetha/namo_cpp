@@ -957,3 +957,20 @@ SPAR (registered recipe, best validation checkpoint) and MORE's PushNet (faithfu
 No search (the network's top push, at most 2 pushes, MORE's `ppn_main.py` loop for both networks), solved within 2 calls, SPAR-Policy vs MORE's network: 1-push easy 97.0 vs 91.9 (p = 0.23), medium 89.0 vs 83.3 (p = 0.47), hard 62.3 vs 43.8 (p = 4.7e-4); 2-push easy 62.0 vs 36.4 (p = 1.2e-4), medium 35.0 vs 11.8 (p = 1.1e-5), hard 13.5 vs 3.4 (p = 0.0018).
 
 With equal training states SPAR still solves in fewer calls, with the widest gap on two-push problems. Against best-first with MORE's network the per-problem result is the same except 1-push easy and medium (p = 0.15, 0.38). MORE on these states is level with MORE trained on the 24.6M-call cut; SPAR on these states gives up a little against SPAR on all its data (1-push hard, 2-push easy and medium, p 0.011 to 0.029). MORE's states came from a larger collection budget (43.1M calls against part of SPAR's 24.6M).
+
+## 2026-11-29: MORE's own network at SPAR's simulator budget, all four searches
+
+MORE's PushNet (faithful port of arc-l/more `70402c0`, MORE's tree labels, loss and schedule) trained on the 24.6M-call cut of MORE's own collection, 3 seeds; frozen one-keyhole 600 at 1 mm, all 600 problems, 3000-call cap, 2 pushes, CPU. Median calls, 1-push easy / medium / hard then 2-push easy / medium / hard. Card [EXP-2026-11-24](log/EXP-2026-11-24-more-faithful.md), registry `more-faithful-pushnet-keyhole600-1mm-v1`.
+
+| arm | 1-push | 2-push | 2-push hard within 30 calls |
+|---|---|---|---|
+| best model | 1 / 1 / 2 | 2 / 4 / 14 | 63.0% |
+| MORE search, verifier stop | 1 / 1 / 3 | 4 / 12.5 / 96.5 | 32.3% |
+| MORE search as written | 1 / 1 / 5 | 58 / 66 / 152.5 | 2.0% |
+| PushNet in our best-first | 1 / 1 / 3 | 5 / 14 / 98.5 | 32.0% |
+| PushNet alone (ppn) | 1 / 1 / >3000 | >3000 | 2.7% |
+| Random | 1 / 4 / 9 | 9.5 / 37 / 355 | 9.2% |
+
+Every PushNet arm takes more calls than the best model per problem on all six tiers. MORE's search with the verifier stop and PushNet in best-first beat Random on all six; MORE as written ties Random over all problems (p = 0.86) and loses on 2-push easy and medium.
+
+Equal-states comparison ([EXP-2026-11-27](log/EXP-2026-11-27-more-spar-equal-rooms.md)) now on all 600 problems after the five arrakis problems ran: SPAR fewer / same / more calls than MORE's search, 1-push 29 / 67 / 4, 27 / 58 / 15 (p = 0.088), 57 / 22 / 21; 2-push 50 / 24 / 26, 72 / 9 / 19, 73 / 4 / 23 (p = 3.1e-7); 2-push hard median 15 against 103.5. No verdict changes.
