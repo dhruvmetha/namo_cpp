@@ -24,6 +24,11 @@ Usage (one SLURM array task per shard):
       --config <namo_config.yaml> --arms arms.json --post-restore-ids ids.json --out <dir> \
       --shard 0 --nshards 480 --workers 14 [--only-index 3 --only-index 9] [--expect-source-sha256 <sha>]
       [--timed --workers 1 --shuffle-seed <n>]
+      [--variants <dir> --variant com40]
+
+--variants/--variant (hidden-physics project, branch hidden-physics) run every problem on its copy from
+scripts/hidden_physics/make_variants.py: same start, different block physics. Rows go to <out>/<variant>/<arm>/
+and record the variant; see initialize() for how the copy takes the certified start.
 """
 
 import argparse
@@ -69,23 +74,22 @@ def search_options(arm, problems):
     return options, params
 
 
-def evaluate(problems, row, arm, config, primitives, post_restore, timed=False):
-    """Tri-An's evaluate_frozen_one for exec_mode=search, reading the problems from `problems`."""
+def initialize(problems, row, config, post_restore, variant=None):
+    """Load one frozen problem and check it starts in its certified state.
+
+    `variant` (a row of a hidden-physics manifest from scripts/hidden_physics/make_variants.py, with its
+    folder under "root") returns that copy of the scene instead, started from the frozen scene's certified
+    positions. The copy cannot reproduce the certified state bit for bit on its own: the environment settles
+    a scene when it loads it, and a moved centre of mass (or even a hand-written inertia, off by 1e-18)
+    settles differently. So the frozen scene is loaded and checked as always, and the copy is set to its
+    start with set_full_state, which every simulated push in the search does anyway (zero velocities). The
+    copy's positions must then equal the certified ones exactly. Returns
+    (env, xml, goal, snapshot, initial, task, restored_first).
+    """
     import namo_rl
-    import eval_bestfirst as sandbox
     from namo.core.xml_goal_parser import extract_goal_from_xml
     from namo.planners import get_region_snapshot
     from namo.planners.search_measurements import content_digest, file_digest, state_record
-    from namo.strategies import PrimitiveGoalStrategy
-
-    sandbox.CFG, sandbox.DATA_DIR = config, primitives
-    if arm["checkpoint"] not in PLANNERS:
-        planner, device, _ = sandbox._make_planner(arm["prior"], arm["checkpoint"] or "", 3)
-        if arm["prior"] == "model" and str(device) != "cpu":
-            raise ValueError(f"one-keyhole runs score on CPU, got {device}")
-        planner.prim = PrimitiveGoalStrategy(data_dir=primitives, primitive_prefix="1x_car_d5_")
-        PLANNERS[arm["checkpoint"]] = planner
-    planner = PLANNERS[arm["checkpoint"]]
 
     xml = str(problems / row["xml_relative_path"])
     task_path = problems / row["resolved_task"]["relative_path"]
@@ -119,10 +123,44 @@ def evaluate(problems, row, arm, config, primitives, post_restore, timed=False):
         restored = state_record(initial)
         if restored["qpos"] != fresh["qpos"] or any(restored["qvel"]):
             raise ValueError("legacy initialization violated the canonical zero-qvel restore")
-    problem = dict(xml_sha256=file_digest(xml), initial_state=state_record(initial),
+    problem = dict(xml_sha256=row["xml_sha256"], initial_state=state_record(initial),
                    **{k: task[k] for k in ("target_samples", "target_region", "boundary_objects", "object_scope")})
     if content_digest(problem) != row["problem_id"]:
         raise ValueError(f"initialized scene differs from frozen certificate: {row['problem_id']}")
+    if variant is None:
+        return env, xml, goal, snapshot, initial, task, restored_first
+
+    xml = str(Path(variant["root"]) / variant["xml_relative_path"])
+    if (variant["problem_id"] != row["problem_id"] or variant["source_xml_sha256"] != row["xml_sha256"]
+            or file_digest(xml) != variant["xml_sha256"]):
+        raise ValueError(f"variant {variant['variant']} does not belong to problem {row['index']}")
+    shifted = namo_rl.RLEnvironment(xml, config, False)
+    shifted.reset()
+    shifted.set_robot_goal(*goal)
+    shifted.set_full_state(initial)
+    start = shifted.get_full_state()
+    record = state_record(start)
+    if record["qpos"] != state_record(initial)["qpos"] or any(record["qvel"]):
+        raise ValueError(f"variant {variant['variant']} did not take the certified start: {row['problem_id']}")
+    shifted.get_reachable_objects()
+    return shifted, xml, goal, snapshot, start, task, restored_first
+
+
+def evaluate(problems, row, arm, config, primitives, post_restore, timed=False, variant=None):
+    """Tri-An's evaluate_frozen_one for exec_mode=search, reading the problems from `problems`."""
+    import eval_bestfirst as sandbox
+    from namo.planners.search_measurements import file_digest
+    from namo.strategies import PrimitiveGoalStrategy
+
+    sandbox.CFG, sandbox.DATA_DIR = config, primitives
+    if arm["checkpoint"] not in PLANNERS:
+        planner, device, _ = sandbox._make_planner(arm["prior"], arm["checkpoint"] or "", 3)
+        if arm["prior"] == "model" and str(device) != "cpu":
+            raise ValueError(f"one-keyhole runs score on CPU, got {device}")
+        planner.prim = PrimitiveGoalStrategy(data_dir=primitives, primitive_prefix="1x_car_d5_")
+        PLANNERS[arm["checkpoint"]] = planner
+    planner = PLANNERS[arm["checkpoint"]]
+    env, xml, goal, snapshot, initial, task, restored_first = initialize(problems, row, config, post_restore, variant)
     # Tri-An's helper stopped when today's room finder saw different door objects. That happens on
     # 4 of the 600 frozen problems (37, 46, 77, 348). The frozen task stays the problem definition,
     # as it is for his tiers and Random runs, so the search uses the frozen objects and the row
@@ -136,6 +174,9 @@ def evaluate(problems, row, arm, config, primitives, post_restore, timed=False):
         exec_mode="search", evaluation_adapter_sha256=file_digest(__file__))
     if restored_first:
         params["initial_state_convention"] = "certificate_v1_post_restore"
+    if variant is not None:
+        params.update(hidden_physics_variant=variant["variant"], hidden_physics_spec=variant["spec"],
+                      hidden_physics_start="certified_qpos_zero_qvel")
     measurement = dict(schema_version=1, record_statistics=not timed, record_timing=timed)
     result, _ = sandbox._evaluate_pooled_task(options, planner, env, xml, goal, initial, snapshot,
                                               env.get_observation(), task, params, measurement, None, None, None)
@@ -145,14 +186,17 @@ def evaluate(problems, row, arm, config, primitives, post_restore, timed=False):
                   certification_status="complete", arm=arm["name"], index=row["index"],
                   live_door_objects=live_door_objects,
                   door_objects_match=live_door_objects == task["boundary_objects"])
+    if variant is not None:
+        result.update(variant=variant["variant"], variant_blocks=variant["blocks"], frozen_xml_sha256=row["xml_sha256"])
     return result
 
 
-def run_unit(problems, row, arm, config, primitives, post_restore, destination, expect_source_sha256, timed=False):
+def run_unit(problems, row, arm, config, primitives, post_restore, destination, expect_source_sha256, timed=False,
+             variant=None):
     from namo.planners.search_measurements import save_run_row
 
     load_before = os.getloadavg()
-    result = evaluate(problems, row, arm, config, primitives, post_restore, timed)
+    result = evaluate(problems, row, arm, config, primitives, post_restore, timed, variant)
     if timed:
         result.update(host=socket.gethostname(), cpu_model=cpu_model(), cpu_affinity=sorted(os.sched_getaffinity(0)),
                       load_average_before=load_before, load_average_after=os.getloadavg())
@@ -183,7 +227,11 @@ def main():
     parser.add_argument("--expect-source-sha256", help="reject rows whose code fingerprint differs")
     parser.add_argument("--timed", action="store_true", help="timing on, statistics off, one unit at a time")
     parser.add_argument("--shuffle-seed", type=int, help="shuffle the units with this seed before dealing shards")
+    parser.add_argument("--variants", type=Path, help="hidden-physics scene folder (scripts/hidden_physics/make_variants.py)")
+    parser.add_argument("--variant", help="run on this hidden-physics copy of every problem; rows go to <out>/<variant>/<arm>/")
     args = parser.parse_args()
+    if (args.variants is None) != (args.variant is None):
+        parser.error("--variants and --variant go together")
     if args.timed and args.workers != 1:
         parser.error("--timed runs one unit at a time in this process; pass --workers 1")
 
@@ -197,6 +245,15 @@ def main():
     assert all(row["index"] == i for i, row in enumerate(rows))
     arms = json.loads(args.arms.read_text())
     post_restore = set(json.loads(args.post_restore_ids.read_text()))
+    variants = {}
+    if args.variant:
+        for line in (args.variants / "manifest.jsonl").read_text().splitlines():
+            entry = json.loads(line)
+            if entry["variant"] == args.variant:
+                variants[entry["index"]] = dict(entry, root=str(args.variants))
+        if len(variants) != len(rows):
+            parser.error(f"variant {args.variant} covers {len(variants)} of {len(rows)} problems")
+        args.out = args.out / args.variant
     indices = args.only_index or range(len(rows))
     units = [(rows[i], arm) for i in indices for arm in arms]
     if args.shuffle_seed is not None:
@@ -221,7 +278,8 @@ def main():
         for row, arm, destination in pending:
             try:
                 name, index, solved, calls = run_unit(args.problems, row, arm, args.config, args.primitives,
-                                                      post_restore, destination, args.expect_source_sha256, timed=True)
+                                                      post_restore, destination, args.expect_source_sha256, timed=True,
+                                                      variant=variants.get(row["index"]))
                 print(json.dumps(dict(event="saved", arm=name, index=index, solved=solved, calls=calls)), flush=True)
             except Exception as exc:
                 failures += 1
@@ -230,7 +288,8 @@ def main():
     context = multiprocessing.get_context("fork")
     with ProcessPoolExecutor(max_workers=max(1, min(args.workers, len(pending))), mp_context=context) as pool:
         futures = [pool.submit(run_unit, args.problems, row, arm, args.config, args.primitives, post_restore,
-                               destination, args.expect_source_sha256) for row, arm, destination in pending]
+                               destination, args.expect_source_sha256, variant=variants.get(row["index"]))
+                   for row, arm, destination in pending]
         for future in as_completed(futures):
             try:
                 name, index, solved, calls = future.result()
