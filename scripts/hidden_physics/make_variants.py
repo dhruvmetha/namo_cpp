@@ -58,9 +58,8 @@ VARIANTS = {
     **{f"mass{k:02d}": dict(mix=dict(com=[0.0, 0.0], mu=None, mass=[0.05, 0.3], key=f"mix{k:02d}")) for k in range(10)},
     **{f"masscom{k:02d}": dict(mix=dict(com=[0.0, 0.6], mu=None, mass=[0.05, 0.3], key=f"mix{k:02d}")) for k in range(10)},
     **{f"bm{round(m * 100):03d}": dict(blockers=dict(mass=m, com=0.0)) for m in (0.05, 0.1, 0.2, 0.3, 0.5)},
-    **{f"bc{round(f * 100):02d}": dict(blockers=dict(mass=MASS_TODAY, com=f)) for f in (0.0, 0.2, 0.4, 0.6)},
+    **{f"bc{round(f * 100):02d}": dict(blockers=dict(mass=0.1, com=f)) for f in (0.0, 0.2, 0.4, 0.6)},
 }
-MASS_TODAY = 0.1
 BLOCK = re.compile(r'(?P<geom><geom name="(?P<name>obstacle_\d+_movable)" [^>]*/>)')
 MASS = 0.1
 
