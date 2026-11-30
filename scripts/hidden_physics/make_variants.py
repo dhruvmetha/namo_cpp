@@ -19,6 +19,10 @@ mix00..mix09 are mixed worlds: every block draws its own centre-of-mass fraction
 its own direction uniform on the circle, and its own floor friction uniform in [0.5, 1.5], from
 sha256(problem_id, world, block). Ranges set with Dhruv on 2026-11-30.
 
+comr00..comr09 are centre-of-mass-only worlds: comrNN draws from mixNN's key, so every block has exactly
+mixNN's shift, and friction stays at today's value (no contact pairs). mixNN against comrNN therefore
+differs only in friction, and comrNN against the frozen scene only in centre of mass.
+
 Usage:
   python scripts/hidden_physics/make_variants.py --problems <input/one_keyhole> --out <dir> [--variant com40 ...]
 Writes <out>/<variant>/<xml_relative_path> and <out>/manifest.jsonl (one row per problem and variant).
@@ -40,6 +44,7 @@ VARIANTS = {
     "mu05": dict(mu=0.5),
     "mu15": dict(mu=1.5),
     **{f"mix{k:02d}": dict(mix=dict(com=[0.0, 0.6], mu=[0.5, 1.5])) for k in range(10)},
+    **{f"comr{k:02d}": dict(mix=dict(com=[0.0, 0.6], mu=None, key=f"mix{k:02d}")) for k in range(10)},
 }
 BLOCK = re.compile(r'(?P<geom><geom name="(?P<name>obstacle_\d+_movable)" [^>]*/>)')
 MASS = 0.1
@@ -83,20 +88,23 @@ def inertial(tag, fraction, theta):
 def make(xml, problem_id, spec, variant=""):
     blocks = {}
     if "mix" in spec:
-        (c0, c1), (m0, m1) = spec["mix"]["com"], spec["mix"]["mu"]
+        (c0, c1), mu_range = spec["mix"]["com"], spec["mix"]["mu"]
 
         def add_mixed(match):
             tag, name = match.group("geom"), match.group("name")
             assert attr(tag, "mass") == "0.1" and attr(tag, "type") == "box", tag
-            u_com, u_theta, u_mu = uniforms(problem_id, variant, name)
-            fraction, theta, mu = c0 + (c1 - c0) * u_com, 2 * math.pi * u_theta, m0 + (m1 - m0) * u_mu
+            u_com, u_theta, u_mu = uniforms(problem_id, spec["mix"].get("key", variant), name)
+            fraction, theta = c0 + (c1 - c0) * u_com, 2 * math.pi * u_theta
             element, offset = inertial(tag, fraction, theta)
-            blocks[name] = dict(com_fraction=fraction, theta=theta, com_offset_local=offset, floor_friction=mu)
+            blocks[name] = dict(com_fraction=fraction, theta=theta, com_offset_local=offset)
+            if mu_range:
+                blocks[name]["floor_friction"] = mu_range[0] + (mu_range[1] - mu_range[0]) * u_mu
             return tag + "\n      " + element
 
         assert "<contact>" not in xml and 'name="floor"' in xml
         xml = BLOCK.sub(add_mixed, xml)
-        xml = xml.replace("</worldbody>", pairs_element({n: b["floor_friction"] for n, b in blocks.items()}), 1)
+        if mu_range:
+            xml = xml.replace("</worldbody>", pairs_element({n: b["floor_friction"] for n, b in blocks.items()}), 1)
         assert blocks, "no movable blocks found"
         return xml, blocks
 
