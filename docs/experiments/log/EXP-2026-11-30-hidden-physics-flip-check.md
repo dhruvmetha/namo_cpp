@@ -39,7 +39,7 @@ Openers that stop opening (share of the frozen run's openers), and problems left
 | mu10 (control) | 0 | 0 | 0 | 0 | 0 | 0 |
 | mu15 | 7.9% | 0 | 27.6% | 17 | 69.0% | 61 |
 
-Problems with any change: com20 66/79/65, com40 77/82/80, com60 81/88/86, mu05 80/89/90, mu15 80/93/99 (easy/medium/hard, of 100). The frozen scene has 6,415 / 2,275 / 255 openers among 10,950 / 11,975 / 8,510 first pushes.
+Problems with any change: com20 66/79/65, com40 77/82/80, com60 81/88/86, mu05 80/89/90, mu15 80/93/99 (easy/medium/hard, of 100). The frozen rerun has 6,416 / 2,272 / 258 openers among 10,950 / 11,975 / 8,510 first pushes (the certificate: 6,415 / 2,275 / 255).
 
 The simulator feels the centre of mass. The study's worry holds for the typical push and fails for the tail: the median pushed block lands 0.6-3.8 mm and 0.2-1.1 degrees from the frozen run, but the 90th percentile is 5-25 mm and 1.7-12.8 degrees at com20-com60, and that tail flips openings. The effect grows with the offset on every tier.
 

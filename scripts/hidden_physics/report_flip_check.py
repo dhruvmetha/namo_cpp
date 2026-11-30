@@ -42,7 +42,8 @@ def main():
         floor = sum(sum(a["opened"] for a in p["runs"]["frozen"]) != p["certified_openers"] for p in group)
         stats[(tier, "frozen")] = dict(problems=len(group), opener_count_differs_from_certificate=floor,
                                        pushes=sum(p["certified_pushes"] for p in group),
-                                       openers=sum(p["certified_openers"] for p in group))
+                                       openers=sum(a["opened"] for p in group for a in p["runs"]["frozen"]),
+                                       certified_openers=sum(p["certified_openers"] for p in group))
         for name in variants:
             rows = [(p, p["runs"][name]) for p in group if isinstance(p["runs"][name], list)]
             skipped[(tier, name)] = len(group) - len(rows)
@@ -73,7 +74,7 @@ def main():
     print(f"{len(problems)} problems, {len(errors)} not run: " + ", ".join(f"{i} ({e[:60]})" for i, e in errors))
     for tier in TIERS:
         f = stats[(tier, "frozen")]
-        print(f"\n{tier}: {f['problems']} problems, {f['pushes']} first pushes, {f['openers']} open in the frozen rerun; "
+        print(f"\n{tier}: {f['problems']} problems, {f['pushes']} first pushes, {f['openers']} open in the frozen rerun ({f['certified_openers']} in the certificate); "
               f"frozen rerun opener count differs from the certificate on {f['opener_count_differs_from_certificate']}")
         print(f"{'variant':8s} {'changed':>9s} {'openers lost':>16s} {'others gained':>16s} {'no opener left':>15s} "
               f"{'new opener':>11s} {'block mm med/p90':>17s} {'block deg med/p90':>18s}")
