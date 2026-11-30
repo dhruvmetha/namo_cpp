@@ -15,6 +15,10 @@ Every movable block in a room gets the variant's physics. The copies change only
 com0 and mu10 are controls: they use the same XML elements at today's values, so the runs on them
 must match nominal runs up to simulator jitter.
 
+mix00..mix09 are mixed worlds: every block draws its own centre-of-mass fraction uniform in [0, 0.6],
+its own direction uniform on the circle, and its own floor friction uniform in [0.5, 1.5], from
+sha256(problem_id, world, block). Ranges set with Dhruv on 2026-11-30.
+
 Usage:
   python scripts/hidden_physics/make_variants.py --problems <input/one_keyhole> --out <dir> [--variant com40 ...]
 Writes <out>/<variant>/<xml_relative_path> and <out>/manifest.jsonl (one row per problem and variant).
@@ -35,6 +39,7 @@ VARIANTS = {
     "mu10": dict(mu=1.0),
     "mu05": dict(mu=0.5),
     "mu15": dict(mu=1.5),
+    **{f"mix{k:02d}": dict(mix=dict(com=[0.0, 0.6], mu=[0.5, 1.5])) for k in range(10)},
 }
 BLOCK = re.compile(r'(?P<geom><geom name="(?P<name>obstacle_\d+_movable)" [^>]*/>)')
 MASS = 0.1
@@ -47,6 +52,17 @@ def attr(tag, key):
 def direction(problem_id, block):
     digest = hashlib.sha256(f"{problem_id}:{block}".encode()).digest()
     return 2 * math.pi * int.from_bytes(digest[:8], "big") / 2**64
+
+
+def uniforms(*key):
+    digest = hashlib.sha256(":".join(key).encode()).digest()
+    return [int.from_bytes(digest[i:i + 8], "big") / 2**64 for i in (0, 8, 16)]
+
+
+def pairs_element(frictions):
+    pairs = "".join(f'\n    <pair geom1="{name}" geom2="floor" condim="4" friction="{mu!r} {mu!r} 0.005 0.001 0.001" />'
+                    for name, mu in frictions.items())
+    return "</worldbody>\n  <contact>" + pairs + "\n  </contact>"
 
 
 def inertial(tag, fraction, theta):
@@ -64,8 +80,25 @@ def inertial(tag, fraction, theta):
     return element, [ox, oy]
 
 
-def make(xml, problem_id, spec):
+def make(xml, problem_id, spec, variant=""):
     blocks = {}
+    if "mix" in spec:
+        (c0, c1), (m0, m1) = spec["mix"]["com"], spec["mix"]["mu"]
+
+        def add_mixed(match):
+            tag, name = match.group("geom"), match.group("name")
+            assert attr(tag, "mass") == "0.1" and attr(tag, "type") == "box", tag
+            u_com, u_theta, u_mu = uniforms(problem_id, variant, name)
+            fraction, theta, mu = c0 + (c1 - c0) * u_com, 2 * math.pi * u_theta, m0 + (m1 - m0) * u_mu
+            element, offset = inertial(tag, fraction, theta)
+            blocks[name] = dict(com_fraction=fraction, theta=theta, com_offset_local=offset, floor_friction=mu)
+            return tag + "\n      " + element
+
+        assert "<contact>" not in xml and 'name="floor"' in xml
+        xml = BLOCK.sub(add_mixed, xml)
+        xml = xml.replace("</worldbody>", pairs_element({n: b["floor_friction"] for n, b in blocks.items()}), 1)
+        assert blocks, "no movable blocks found"
+        return xml, blocks
 
     def add_inertial(match):
         tag, name = match.group("geom"), match.group("name")
@@ -81,9 +114,7 @@ def make(xml, problem_id, spec):
         assert "<contact>" not in xml and 'name="floor"' in xml
         mu = spec["mu"]
         names = [match.group("name") for match in BLOCK.finditer(xml)]
-        pairs = "".join(f'\n    <pair geom1="{name}" geom2="floor" condim="4" friction="{mu!r} {mu!r} 0.005 0.001 0.001" />'
-                        for name in names)
-        xml = xml.replace("</worldbody>", "</worldbody>\n  <contact>" + pairs + "\n  </contact>", 1)
+        xml = xml.replace("</worldbody>", pairs_element({name: mu for name in names}), 1)
         for name in names:
             blocks.setdefault(name, {})["floor_friction"] = mu
     assert blocks, "no movable blocks found"
@@ -105,7 +136,7 @@ def main():
             source = args.problems / row["xml_relative_path"]
             text = source.read_text()
             assert hashlib.sha256(text.encode()).hexdigest() == row["xml_sha256"], source
-            xml, blocks = make(text, row["problem_id"], spec)
+            xml, blocks = make(text, row["problem_id"], spec, name)
             relative = Path(name) / row["xml_relative_path"]
             destination = args.out / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
