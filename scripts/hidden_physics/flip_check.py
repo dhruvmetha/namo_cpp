@@ -14,7 +14,7 @@ the certificate's root actions exactly, or the problem is reported and skipped.
 Usage:
   python scripts/hidden_physics/flip_check.py --problems <input/one_keyhole> --variants <dir> \
       --config <namo_config.yaml> --post-restore-ids ids.json --out <dir> [--variant com40 ...] \
-      [--only-index 3 ...] [--workers 32]
+      [--only-index 3 ...] [--shard 0 --nshards 3] [--workers 32]
 Writes <out>/problem_NNNN.json per problem.
 """
 
@@ -106,6 +106,8 @@ def main():
     parser.add_argument("--post-restore-ids", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--only-index", type=int, action="append")
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--nshards", type=int, default=1)
     parser.add_argument("--workers", type=int, default=1)
     args = parser.parse_args()
 
@@ -117,7 +119,7 @@ def main():
             by_variant.setdefault(entry["variant"], {})[entry["index"]] = dict(entry, root=str(args.variants))
     variants = [by_variant[name] for name in sorted(by_variant)]
     post_restore = set(json.loads(args.post_restore_ids.read_text()))
-    indices = args.only_index or [row["index"] for row in rows if row["horizon"] == 1]
+    indices = (args.only_index or [row["index"] for row in rows if row["horizon"] == 1])[args.shard::args.nshards]
     args.out.mkdir(parents=True, exist_ok=True)
     pending = [(rows[i], args.out / f"problem_{i:04d}.json") for i in indices
                if not (args.out / f"problem_{i:04d}.json").exists()]
