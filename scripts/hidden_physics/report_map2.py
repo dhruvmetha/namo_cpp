@@ -31,7 +31,10 @@ def load(root):
     """(world, index) -> {action tuple: root record}, only where every chunk of the problem is present."""
     chunks = defaultdict(list)
     for path in root.glob("*/problem_*/roots_*.json"):
-        r = json.loads(path.read_text())
+        text = path.read_text()
+        if not text.strip():  # a chunk caught mid-copy; its problem counts as incomplete
+            continue
+        r = json.loads(text)
         chunks[(r["world"], r["index"])].append(r)
     out = {}
     for key, parts in chunks.items():

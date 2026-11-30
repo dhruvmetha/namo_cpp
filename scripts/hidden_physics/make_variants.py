@@ -23,6 +23,11 @@ comr00..comr09 are centre-of-mass-only worlds: comrNN draws from mixNN's key, so
 mixNN's shift, and friction stays at today's value (no contact pairs). mixNN against comrNN therefore
 differs only in friction, and comrNN against the frozen scene only in centre of mass.
 
+mass00..mass09 change only each block's mass, uniform in [0.05, 0.3] kg (today 0.1), centre of mass at
+the box centre and today's friction. masscom00..masscom09 add comrNN's centre-of-mass shifts to the same
+masses, so masscomNN against comrNN differs only in mass. All draw from mixNN's key. The inertia is the
+uniform box's at the new mass.
+
 Usage:
   python scripts/hidden_physics/make_variants.py --problems <input/one_keyhole> --out <dir> [--variant com40 ...]
 Writes <out>/<variant>/<xml_relative_path> and <out>/manifest.jsonl (one row per problem and variant).
@@ -45,6 +50,8 @@ VARIANTS = {
     "mu15": dict(mu=1.5),
     **{f"mix{k:02d}": dict(mix=dict(com=[0.0, 0.6], mu=[0.5, 1.5])) for k in range(10)},
     **{f"comr{k:02d}": dict(mix=dict(com=[0.0, 0.6], mu=None, key=f"mix{k:02d}")) for k in range(10)},
+    **{f"mass{k:02d}": dict(mix=dict(com=[0.0, 0.0], mu=None, mass=[0.05, 0.3], key=f"mix{k:02d}")) for k in range(10)},
+    **{f"masscom{k:02d}": dict(mix=dict(com=[0.0, 0.6], mu=None, mass=[0.05, 0.3], key=f"mix{k:02d}")) for k in range(10)},
 }
 BLOCK = re.compile(r'(?P<geom><geom name="(?P<name>obstacle_\d+_movable)" [^>]*/>)')
 MASS = 0.1
@@ -59,9 +66,9 @@ def direction(problem_id, block):
     return 2 * math.pi * int.from_bytes(digest[:8], "big") / 2**64
 
 
-def uniforms(*key):
+def uniforms(*key, n=3):
     digest = hashlib.sha256(":".join(key).encode()).digest()
-    return [int.from_bytes(digest[i:i + 8], "big") / 2**64 for i in (0, 8, 16)]
+    return [int.from_bytes(digest[i:i + 8], "big") / 2**64 for i in (0, 8, 16, 24)[:n]]
 
 
 def pairs_element(frictions):
@@ -70,7 +77,7 @@ def pairs_element(frictions):
     return "</worldbody>\n  <contact>" + pairs + "\n  </contact>"
 
 
-def inertial(tag, fraction, theta):
+def inertial(tag, fraction, theta, mass=MASS):
     """The <inertial> for one box geom, its centre of mass moved `fraction` of the way to the edge."""
     x, y, z = (float(v) for v in attr(tag, "pos").split())
     roll, pitch, yaw = (float(v) for v in attr(tag, "euler").split())
@@ -79,8 +86,8 @@ def inertial(tag, fraction, theta):
     ox, oy = fraction * hx * math.cos(theta), fraction * hy * math.sin(theta)
     c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
     pos = (x + c * ox - s * oy, y + s * ox + c * oy, z)
-    inertia = (MASS / 3 * (hy * hy + hz * hz), MASS / 3 * (hx * hx + hz * hz), MASS / 3 * (hx * hx + hy * hy))
-    element = (f'<inertial pos="{pos[0]!r} {pos[1]!r} {pos[2]!r}" euler="0 0 {yaw!r}" mass="{MASS!r}" '
+    inertia = (mass / 3 * (hy * hy + hz * hz), mass / 3 * (hx * hx + hz * hz), mass / 3 * (hx * hx + hy * hy))
+    element = (f'<inertial pos="{pos[0]!r} {pos[1]!r} {pos[2]!r}" euler="0 0 {yaw!r}" mass="{mass!r}" '
                f'diaginertia="{inertia[0]!r} {inertia[1]!r} {inertia[2]!r}" />')
     return element, [ox, oy]
 
@@ -95,8 +102,14 @@ def make(xml, problem_id, spec, variant=""):
             assert attr(tag, "mass") == "0.1" and attr(tag, "type") == "box", tag
             u_com, u_theta, u_mu = uniforms(problem_id, spec["mix"].get("key", variant), name)
             fraction, theta = c0 + (c1 - c0) * u_com, 2 * math.pi * u_theta
-            element, offset = inertial(tag, fraction, theta)
+            mass = MASS
+            if spec["mix"].get("mass"):
+                m0, m1 = spec["mix"]["mass"]
+                mass = m0 + (m1 - m0) * uniforms(problem_id, spec["mix"]["key"], name, n=4)[3]
+            element, offset = inertial(tag, fraction, theta, mass)
             blocks[name] = dict(com_fraction=fraction, theta=theta, com_offset_local=offset)
+            if spec["mix"].get("mass"):
+                blocks[name]["mass"] = mass
             if mu_range:
                 blocks[name]["floor_friction"] = mu_range[0] + (mu_range[1] - mu_range[0]) * u_mu
             return tag + "\n      " + element
