@@ -28,6 +28,11 @@ the box centre and today's friction. masscom00..masscom09 add comrNN's centre-of
 masses, so masscomNN against comrNN differs only in mass. All draw from mixNN's key. The inertia is the
 uniform box's at the new mass.
 
+Sweeps on the blocking object only (the problem's door objects; every other block untouched): bm005, bm010,
+bm020, bm030, bm050 set its mass to 0.05/0.1/0.2/0.3/0.5 kg; bc00, bc20, bc40, bc60 move its centre of mass
+0/20/40/60% of the way to the edge along the fixed per-block direction of com20/40/60. bm010 and bc00 are
+controls at today's values.
+
 Usage:
   python scripts/hidden_physics/make_variants.py --problems <input/one_keyhole> --out <dir> [--variant com40 ...]
 Writes <out>/<variant>/<xml_relative_path> and <out>/manifest.jsonl (one row per problem and variant).
@@ -52,7 +57,10 @@ VARIANTS = {
     **{f"comr{k:02d}": dict(mix=dict(com=[0.0, 0.6], mu=None, key=f"mix{k:02d}")) for k in range(10)},
     **{f"mass{k:02d}": dict(mix=dict(com=[0.0, 0.0], mu=None, mass=[0.05, 0.3], key=f"mix{k:02d}")) for k in range(10)},
     **{f"masscom{k:02d}": dict(mix=dict(com=[0.0, 0.6], mu=None, mass=[0.05, 0.3], key=f"mix{k:02d}")) for k in range(10)},
+    **{f"bm{round(m * 100):03d}": dict(blockers=dict(mass=m, com=0.0)) for m in (0.05, 0.1, 0.2, 0.3, 0.5)},
+    **{f"bc{round(f * 100):02d}": dict(blockers=dict(mass=MASS_TODAY, com=f)) for f in (0.0, 0.2, 0.4, 0.6)},
 }
+MASS_TODAY = 0.1
 BLOCK = re.compile(r'(?P<geom><geom name="(?P<name>obstacle_\d+_movable)" [^>]*/>)')
 MASS = 0.1
 
@@ -92,8 +100,24 @@ def inertial(tag, fraction, theta, mass=MASS):
     return element, [ox, oy]
 
 
-def make(xml, problem_id, spec, variant=""):
+def make(xml, problem_id, spec, variant="", door_objects=()):
     blocks = {}
+    if "blockers" in spec:
+        mass, fraction = spec["blockers"]["mass"], spec["blockers"]["com"]
+
+        def add_blocker(match):
+            tag, name = match.group("geom"), match.group("name")
+            if name not in door_objects:
+                return tag
+            assert attr(tag, "mass") == "0.1" and attr(tag, "type") == "box", tag
+            theta = direction(problem_id, name)
+            element, offset = inertial(tag, fraction, theta, mass)
+            blocks[name] = dict(com_fraction=fraction, theta=theta, com_offset_local=offset, mass=mass)
+            return tag + "\n      " + element
+
+        xml = BLOCK.sub(add_blocker, xml)
+        assert blocks and set(blocks) == set(door_objects), (problem_id, door_objects)
+        return xml, blocks
     if "mix" in spec:
         (c0, c1), mu_range = spec["mix"]["com"], spec["mix"]["mu"]
 
@@ -157,7 +181,7 @@ def main():
             source = args.problems / row["xml_relative_path"]
             text = source.read_text()
             assert hashlib.sha256(text.encode()).hexdigest() == row["xml_sha256"], source
-            xml, blocks = make(text, row["problem_id"], spec, name)
+            xml, blocks = make(text, row["problem_id"], spec, name, row["boundary_objects"])
             relative = Path(name) / row["xml_relative_path"]
             destination = args.out / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
