@@ -263,7 +263,7 @@ def main():
     parser.add_argument("--world", action="append")
     parser.add_argument("--nominal")
     parser.add_argument("--tier", action="append")
-    parser.add_argument("--horizon", default="1push")
+    parser.add_argument("--horizon", type=int, default=1)
     parser.add_argument("--config")
     parser.add_argument("--primitives", default=str(REPO / "data"))
     parser.add_argument("--post-restore-ids", type=Path)
