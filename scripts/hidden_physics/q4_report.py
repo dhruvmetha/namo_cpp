@@ -95,7 +95,7 @@ def report(label, items, budget, immovable, table=None):
             verdict = "loss under the 2a thresholds, 2c not tested"
         verdicts[name] = (len(keep), drop, p, rise, rec_s, rec_m, verdict)
     if table is not None:
-        pct = lambda st: " ".join("%.0f" % (100 * w / len(items)) for w in st["within"][:4])
+        pct = lambda st: " ".join("%.0f" % (100 * st["within"][k - 1] / len(items)) for k in (1, 2, 3, 5, 10))
         short = lambda v: f"{v[6].replace('loss under the 2a thresholds, 2c not tested', 'under 2a').replace('2c ', '').lower()}" \
             f" (-{v[1]:.0f} pts, +{v[3]:.2f})"
         table.append(f"| {label} | {len(items)} | {sb['success']:.0f} / {sb['mean']:.2f} | {si['success']:.0f} / {si['mean']:.2f} / {si['median']:g} |"
@@ -170,7 +170,7 @@ def main():
           + "; ".join(f"{arm} {dict(e)}" for arm, e in ends.items()))
     if table is not None:
         print("| row | n | baseline success / mean | identify success / mean / median | nominal success / mean / median |"
-              " solved within 1-4 pushes (%), identify vs nominal | identify gave up (oracle-solvable, nominal solved) |"
+              " solved within 1, 2, 3, 5, 10 pushes (%), identify vs nominal | identify gave up (oracle-solvable, nominal solved) |"
               " rule 2c, oracle-solvable | rule 2c, all problems |")
         print("|" + "---|" * 9)
         print("\n".join(table))

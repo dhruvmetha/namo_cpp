@@ -1,6 +1,6 @@
 ---
 type: experiment
-status: running
+status: done
 created: 2026-12-14
 updated: 2026-12-14
 metric: "Frozen one-keyhole 600 in worlds whose block mass or friction (floor, car, walls, other blocks) differ from the simulator SPAR was trained in. Two metrics for every arm, per tier and level: success rate (solved within the 10-push budget) and number of pushes (solved within k pushes for k = 1-10, mean pushes with unsolved runs counted at the budget, median pushes over solved runs). Oracle = fewest pushes by exhaustive search up to two (1, 2, or more than 2). Arms: identify-then-plan; blind = re-push at the same contact, SPAR closed loop, Random. Problems whose door object is immovable reported apart (pushes spent before stopping, and whether the arm stopped)."
@@ -24,9 +24,9 @@ The question: does not knowing the blocks' physics create a real problem for SPA
 | | Question | Test | Decision rule | Status |
 |---|---|---|---|---|
 | Q1 | Does unknown physics hurt at all? | One-push flip check on set v2: does a nominal opener still open, does any push open | None; descriptive. Rules 3 and 4 fix which levels count | Answered for one-push problems on the five door sweeps: yes, mass and floor friction hurt hard and medium problems a lot, car and wall friction less, block-block friction barely (`flip_check_v2`, namo_worker). Two-push problems open (v2 two-push map) |
-| Q2 | Is the damage in success rate or in number of pushes? | SPAR and Random closed loop on v2 against a fresh frozen baseline | Rule 2a, 2b; 2d for the friction families | Open. namo_worker, all 62 worlds |
-| Q3 | Would knowing the physics in advance have helped? | Oracle minus best blind push; best blind minus nominal | None written; reported as numbers, always with the prior the blind push hedges over | First push, door sweeps: the gap depends on what the blind push knows. One-push problems: 0-5 points if it knows the prior over the door's level, 3-5 from 9 sampled scenes (wm), 6-16 pooled for a level it never hedged over. Two-push problems roughly double: 0-14, 0-11, 2-27. Multi-push answer comes from the closed loop |
-| Q4 | Does identifying the physics from pushes cut the number of pushes? (Dhruv's hypothesis) | Closed-loop identify-then-plan against the nominal-belief planner | Rule 2c; 2d for the friction families | Open. Closed-loop pair running on Amarel, all 600 problems, five door sweeps. Two-push first cut on mass (one-push problems): identify-then-plan solves as many within two pushes as the best second push in the true world at every tier and level. One push pins the mass level in 93-100% of problems |
+| Q2 | Is the damage in success rate or in number of pushes? | SPAR and Random closed loop on v2 against a fresh frozen baseline | Rule 2a, 2b; 2d for the friction families | Answered: in pushes. On problems the two-push oracle solves, SPAR's success drops at most 9.3 points at any heavy-but-movable or friction level; every rule 2a problem is a mean rise of a push or more (0.5 kg one-push medium and hard, block-wall 0.2 two-push medium). Rule 2b fails. On all problems at 0.5 kg, success drops too (11 to 25 points on four rows). namo_worker, all 62 worlds, 302,400 runs |
+| Q3 | Would knowing the physics in advance have helped? | Oracle minus best blind push; best blind minus nominal | None written; reported as numbers, always with the prior the blind push hedges over | First push, door sweeps: the gap depends on what the blind push knows. One-push problems: 0-5 points if it knows the prior over the door's level, 3-5 from 9 sampled scenes (wm), 0.5-16 pooled for a level it never hedged over (under 2 for block-block). Two-push problems roughly double: 0-14, 0-11, 2-27. More than two pushes: measured only at the control level, where the nominal-belief planner knows the physics: 0-0.3 pushes on one-push problems, 0.1-0.5 pushes and up to 6 points on two-push hard (closed loop, Q4) |
+| Q4 | Does identifying the physics from pushes cut the number of pushes? (Dhruv's hypothesis) | Closed-loop identify-then-plan against the nominal-belief planner | Rule 2c; 2d for the friction families | Answered, all 600 problems, five door sweeps and four whole-scene families. On problems the two-push oracle solves, rule 2c holds on every row where the nominal-belief planner's loss reaches 2a: 0.2-0.5 kg, every friction level, 5 kg, whole-scene car and wall friction. On all problems it fails on seven two-push rows (0.3 kg hard; 0.5 kg easy, medium, hard; car 1.5 hard; floor 2.0 hard; whole-scene car hard), all from problems that need three or more pushes, where identify's two-push lookahead gives up. Whole-scene mass, where no candidate matches the true world, fails once on oracle-solvable problems (two-push hard, door movable) and three times on all problems. At 5 kg identify stops after about one push; the nominal-belief planner spends 3.5 to 10 |
 | Q5 | Does a simple rule do as well? | Push again at the same contact against the best second push | Rule 1 | Mass, one-push problems: rule 1 fails on hard (same contact gets 69-80% of what any second push gets) and passes on easy and medium (94-100%). Same face, not pre-registered, gets 97-100% |
 
 ## Decision rule
@@ -128,6 +128,10 @@ Set v2 controls, flip check on 6 one-push problems (indices 3, 4, 103, 104, 203,
 Wall and block controls, the same 6 problems: dw10 and db10 match frozen exactly on every push. dw02 moves blocks on 5 of 6 problems and flips 0 to 15 openers; db15 changes poses on 2.
 
 Contact count: SLURM 2048918 on rlab1, problems 40 and 277 on arrakis, results `$NAMO_SCRATCH/hidden_physics/push_contacts_v1/` (`_v1` is the run name; it ran today on the frozen scene). Previews on the v1 door-mass sweep, background only: second-push slice SLURM 2048926 and two-push identify SLURM 2048963, both on rlab1. Wall and block friction families: `959d2264`.
+
+Closed-loop pair (Q4), `closed_loop.py` at `ea338bdd` (sha256 `893a5629` on every node), Amarel partition `main`, 32 CPUs per task, `/scratch/dm1487/namo_main_hp/cl.sbatch`. Door sweeps: cl_mass 65227808 (40 tasks), cl_car 65227809 (30), cl_floor 65227810 (20), cl_wall 65227811 (20), cl_block 65227812 (20). Whole-scene, with the door sweep's levels as candidates and the 10 whole-scene worlds as truths: cl_wmass 65234642 (80), cl_wcar 65234643 (50), cl_wwall 65234644 (50), cl_wblock 65234645 (50). Mass task 32 was preempted after 1 h 15 min, leaving 8 problems; 65243838 reran them (1 h 01 min; finished problems are skipped). Whole-scene mass task 75 had five slow problems queued; 65248585 ran the last three (523, 126, 127) on their own. Task 75 then spent 3.3 h on problem 510, so 65248859 ran 128 and 510 on fresh nodes; task 75 finished 510 first, and the rest of task 75 and the duplicate 510 run were cancelled. Problems 126, 127 and 523 come from 65248585 and 128 from 65248859; no file was written twice. Five problems (40, 277, 373, 463, 504) refuse the certified start on Amarel and write no file; they ran on westeros, 12 workers, for all nine families, and were copied in with no clashes. Every family has all 600 problems in `$NAMO_SCRATCH/hidden_physics/closed_loop_v2/<family>/`. Reports: `q4_report.py` (`7bd6e647`, table mode `48c21c59`, within-k at k = 1, 2, 3, 5, 10 in the commit that adds this section) to `q4_v2/<family>.txt` and `q4_v2/<family>_table.md`.
+
+Core-hours (sacct, elapsed × allocated CPUs; allocated, not busy). Closed loop on Amarel, 14,714 in all: whole-scene mass 5,802 + 33 for the reruns, whole-scene car 3,647, mass 2,405 + 32 for the preempted task's rerun, block-block 758, floor 447, wall 431, whole-scene wall 419, whole-scene block-block 417, car 322, smoke test 0.6. Whole-scene car took nine times the whole-scene wall and block-block runs for the same 50 tasks; not looked into. Westeros, the five problems in nine families: about 34 core-hours at most (12 workers, about 168 minutes in all). namo_worker's runs (flip check, two-push map, SPAR and Random) are its own to report; by sacct earlier today they come to about 6,600.
 
 ## Result
 
@@ -233,7 +237,7 @@ Per level, row C, at each true level (mass with all six levels at equal weight, 
 | dw02 / dw05 / dw15 | 0 +2 / 0 +1 / +2 -1 | +4 +3 / +5 -1 / +14 -9 | +18 0 / +8 +2 / +15 -5 |
 | db02 / db05 / db15 | +2 -1 / +1 -1 / 0 +1 | +3 -1 / +2 -1 / +1 0 | 0 +2 / +1 +2 / 0 0 |
 
-Answer for the first push, prior named: if the planner knows the distribution of the door's physics and only the draw is hidden, knowing the draw in advance adds 0-5 points (largest on hard for floor, car and wall friction). If it must estimate that distribution from 9 sampled scenes, 3-5 points for mass (wm). If the true physics is a level it never planned for, 6-16 points pooled and up to 55 at one level (easy, 1.0 kg). Best blind minus nominal, the value of hedging at all, is in the per-level table: +11 to +17 on easy and medium mass at 0.2-0.3 kg, within ±5 on hard. At the control level hedging over the other levels costs 8 points on hard (92 vs 100). The multi-push answer comes from the closed loop (Q2, Q4).
+Answer for the first push, prior named: if the planner knows the distribution of the door's physics and only the draw is hidden, knowing the draw in advance adds 0-5 points (largest on hard for floor, car and wall friction). If it must estimate that distribution from 9 sampled scenes, 3-5 points for mass (wm). If the true physics is a level it never planned for, 0.5-16 points pooled (largest for mass and floor friction, under 2 for block-block) and up to 55 at one level (easy, 1.0 kg). Best blind minus nominal, the value of hedging at all, is in the per-level table: +11 to +17 on easy and medium mass at 0.2-0.3 kg, within ±5 on hard. At the control level hedging over the other levels costs 8 points on hard (92 vs 100). The multi-push answer comes from the closed loop (Q2, Q4).
 
 Two-push problems. Same three rows from namo_worker's v2 two-push map (`scripts/hidden_physics/map2_compact.py`, then `q3_levels.py --map2`; output `q3_v2/two_push.txt`). Here the blind choice is the first push only, and a first push counts if it opens or some finish after it opens in the true world, so the finish is picked knowing the outcome. Oracle = the problem is solvable within two pushes. Ties break by push name, not pool order; on wm/wc/ww/wb this reproduces namo_worker's leave-one-out within 0.3 points. Oracle minus best blind first push, points, easy / medium / hard:
 
@@ -249,9 +253,121 @@ Two-push problems gain more from knowing the physics than one-push problems. On 
 
 ### Q4. Does identifying the physics from pushes cut the number of pushes?
 
-Open. Closed-loop pair running on Amarel, all 600 problems, the five door sweeps (jobs 65227808-12).
+Yes on the problems a plan of two pushes can solve, at every door level and in the whole-scene friction worlds. It falls short in two places: problems that need three or more pushes, because the planner looks only two pushes ahead, and whole-scene mass, where no candidate matches the true world. On the problems the two-push oracle solves, identify-then-plan wins back at least half of the nominal-belief planner's loss on every tier and level where that loss reaches the rule 2a thresholds: 0.2 to 0.5 kg, every friction level, the immovable door, and the whole-scene friction worlds. On all problems, leaving out the creep-only 1.0 kg level, it fails rule 2c on seven rows, all two-push: 0.3 kg hard, 0.5 kg easy, medium and hard, car friction 1.5 hard, floor friction 2.0 hard, and whole-scene car friction hard. Whole-scene mass adds one failure on oracle-solvable problems (two-push hard, door movable) and three on all problems (one-push hard, two-push medium and hard). Every failure on all problems comes from the problems the two-push oracle cannot solve in that world, which need three or more pushes there; the whole-scene mass failure on oracle-solvable problems has its own cause, below. Identify looks only two pushes ahead and gives up when it finds no plan that short, so on those problems it solves no more than the nominal-belief planner, and at 0.3 and 0.5 kg fewer. Mean pushes counts an unsolved run at 10 whether it stopped after one push or ten, so stopping early earns nothing.
 
-Two-push first cut, mass sweep, one-push problems (`scripts/hidden_physics/identify_plan.py`, `identify_dm_v2/summary.txt`, 300 of 300 problems, 40 and 277 on westeros). Every arm makes the same first push, the one that opens in the most of the six levels (ties: one that opens in the frozen scene). Identify then keeps the levels consistent with what that push did and takes the second push that opens in most of them. Best = the best second push in the true level, the ceiling for any second push after that first one. Solved within two pushes, %:
+The split on the failing two-push hard rows, problems solved out of n, control level / nominal-belief planner in the world / identify in the world:
+
+| Row | Oracle-solvable in that world | Not oracle-solvable in that world |
+|---|---|---|
+| Car friction 1.5 | 65 / 59 / 64 of 65 | 34 / 17 / 17 of 35 |
+| Floor friction 2.0 | 41 / 31 / 39 of 41 | 58 / 44 / 41 of 59 |
+| 0.3 kg | 26 / 17 / 26 of 27 | 73 / 40 / 32 of 73 |
+| 0.5 kg | 7 / 4 / 7 of 7 | 92 / 25 / 11 of 93 |
+| Whole-scene car, pooled | 826 / 768 / 812 of 832 | 164 / 73 / 85 of 168 |
+| Whole-scene mass, door movable, pooled | 350 / 317 / 324 of 352 | 503 / 248 / 214 of 506 |
+
+Setting. All 600 frozen problems: 300 one-push and 300 two-push, 100 per tier each. Tier is the share of pushes that open (one-push) or set up a finish (two-push) in the frozen scene: hard under 5%, medium 5 to 30%, easy 30% or more. Worlds: set v2's five door sweeps, where the door objects take one level of mass or of one friction and every other block stays frozen, and the four whole-scene families, where every block draws its own value (10 worlds each). Hidden from the planner: the level, or every block's draw. Budget: 10 executed pushes. Every push executed in the true world counts, failed ones included.
+
+Method. Both arms are searches with a believed simulator. The same code runs both (`closed_loop.py`, `ea338bdd`); they differ only in the belief. The nominal-belief planner believes the control level (0.1 kg, or friction 1.0) and never updates, so at the control level it is the planner in the frozen scene. Identify-then-plan starts by believing every level of the family. After each push it keeps the levels whose prediction of that push matches what the pushed block and the car did, within 1 mm and 0.5 degrees. Each step executes the push that opens in the most believed levels within two pushes. A run ends when the goal opens, when no push opens any believed level within two pushes (the planner gives up), when the pool is empty, or at 10 pushes. Each level in turn is the true world.
+
+Rule 2c compares the two. The nominal-belief planner's loss is its change from the control level to the world, in success or in mean pushes; identify passes if it wins back at least half of that loss. The rule applies where the loss reaches rule 2a's thresholds (a success drop of 10 points with sign test p < 0.01, or a mean rise of 1 push). Smaller losses are marked "under 2a". Every row is read twice: on the problems the two-push oracle (exhaustive search in the true world) solves in that world, which is rule 2's set, and on all problems.
+
+The whole-scene runs are identification under a wrong model class. The candidates still vary only the door objects, all together, so the true world is never among them and identify can only settle on the nearest level. They are pooled per family, 1,000 runs per row, and whole-scene mass is split by whether some door object drew 5 kg.
+
+These numbers are not compared with SPAR (Q2, a policy with no simulator at decision time) or with the oracle.
+
+Rule 2c verdicts, holds / fails, on rows where the nominal-belief planner's loss reaches the 2a thresholds. Each door sweep has 6 rows per non-control level (one-push and two-push, three tiers each); each whole-scene family has 6 rows.
+
+| Family | Oracle-solvable problems | All problems | Fails on all problems at |
+|---|---|---|---|
+| Mass 0.2 / 0.3 / 0.5 kg | 17 / 0 | 13 / 4 | 0.3 kg two-push hard; 0.5 kg two-push easy, medium, hard |
+| Mass 1.0 kg, creep-only (decides nothing, rule 3) | 5 / 1 | 1 / 5 | every row but one-push easy; the oracle-solvable fail is one problem |
+| Mass 5.0 kg, immovable (rule 4) | 6 / 0 | same rows | identify stops after 1.00 to 1.03 pushes, the nominal-belief planner spends 3.49 to 10.00 |
+| Floor friction 0.5 / 1.5 / 2.0 | 13 / 0 | 12 / 1 | 2.0 two-push hard |
+| Car-block friction 0.2 / 0.5 / 1.5 | 8 / 0 | 7 / 1 | 1.5 two-push hard |
+| Block-wall friction 0.2 / 0.5 / 1.5 | 5 / 0 | 8 / 0 | |
+| Block-block friction 0.2 / 0.5 / 1.5 | 0 / 0 | 0 / 0 | every row under 2a |
+| Whole-scene car friction | 1 / 0 | 1 / 1 | two-push hard |
+| Whole-scene wall friction | 1 / 0 | 2 / 0 | |
+| Whole-scene block-block friction | 0 / 0 | 0 / 0 | every row under 2a |
+| Whole-scene mass, door movable | 5 / 1 | 3 / 3 | one-push hard; two-push medium and hard. The oracle-solvable fail is two-push hard |
+| Whole-scene mass, some door object immovable (rule 4) | 6 / 0 | same rows | identify spends 1.02 to 1.99 pushes, the nominal-belief planner 4.02 to 8.92 |
+
+Success within 10 pushes (%) / mean pushes (unsolved counted at 10), identify-then-plan vs the nominal-belief planner, all problems. Control levels are dm010, df10, dc10, dw10, db10. At 5 kg the cell is pushes spent before stopping.
+
+| Level | One-push easy | One-push medium | One-push hard | Two-push easy | Two-push medium | Two-push hard |
+|---|---|---|---|---|---|---|
+| 0.1 kg (control) | 100/1.01 vs 100/1.00 | 100/1.00 vs 100/1.00 | 99/1.28 vs 100/1.00 | 100/2.01 vs 100/2.00 | 99/2.10 vs 100/2.00 | 93/2.61 vs 99/2.08 |
+| 0.2 kg | 100/1.00 vs 98/1.74 | 99/1.30 vs 91/2.90 | 97/2.03 vs 91/3.37 | 98/2.16 vs 87/4.60 | 95/2.63 vs 88/5.17 | 86/3.72 vs 75/5.98 |
+| 0.3 kg | 100/1.02 vs 98/2.29 | 99/1.40 vs 86/4.08 | 96/2.26 vs 88/4.55 | 96/2.46 vs 78/6.21 | 76/4.32 vs 71/6.92 | 58/5.75 vs 57/7.59 |
+| 0.5 kg | 100/1.13 vs 88/3.75 | 99/1.86 vs 72/6.14 | 90/3.11 vs 64/7.18 | 59/5.63 vs 43/8.58 | 39/7.21 vs 37/8.91 | 18/8.68 vs 29/9.25 |
+| 1.0 kg, creep-only | 89/2.35 vs 54/7.42 | 42/6.60 vs 19/9.22 | 16/8.75 vs 12/9.48 | 7/9.48 vs 1/9.98 | 1/9.92 vs 0/10.00 | 2/9.86 vs 1/9.93 |
+| 5.0 kg, immovable | 1.02 vs 9.85 | 1.00 vs 9.94 | 1.01 vs 10.00 | 1.01 vs 9.54 | 1.03 vs 8.32 | 1.02 vs 3.49 |
+| Floor 0.5 | 100/1.01 vs 99/1.23 | 99/1.10 vs 98/1.43 | 99/1.27 vs 96/1.90 | 95/2.20 vs 89/3.42 | 90/2.75 vs 81/4.30 | 83/3.49 vs 64/5.66 |
+| Floor 1.0 (control) | 100/1.01 vs 100/1.00 | 100/1.02 vs 100/1.00 | 100/1.21 vs 100/1.00 | 100/2.02 vs 100/2.00 | 100/2.05 vs 100/2.00 | 96/2.48 vs 99/2.08 |
+| Floor 1.5 | 100/1.01 vs 98/1.61 | 100/1.20 vs 93/2.44 | 100/1.70 vs 91/2.86 | 100/1.99 vs 93/3.74 | 97/2.39 vs 90/4.18 | 93/3.01 vs 81/4.89 |
+| Floor 2.0 | 100/1.02 vs 99/1.67 | 100/1.31 vs 94/2.80 | 98/2.00 vs 94/3.12 | 100/2.08 vs 88/4.57 | 94/2.76 vs 85/5.15 | 80/4.16 vs 75/5.77 |
+| Car 0.2 | 100/1.01 vs 99/1.29 | 99/1.11 vs 95/1.63 | 98/1.53 vs 92/2.69 | 97/2.07 vs 93/3.34 | 92/2.66 vs 79/4.66 | 87/3.26 vs 74/4.97 |
+| Car 0.5 | 100/1.01 vs 99/1.15 | 100/1.02 vs 98/1.43 | 98/1.48 vs 96/1.62 | 99/1.94 vs 94/2.85 | 100/1.97 vs 95/3.18 | 95/2.55 vs 84/3.71 |
+| Car 1.0 (control) | 100/1.01 vs 100/1.00 | 100/1.02 vs 100/1.00 | 100/1.28 vs 100/1.00 | 100/2.00 vs 100/2.00 | 100/2.04 vs 100/2.00 | 99/2.16 vs 99/2.08 |
+| Car 1.5 | 100/1.01 vs 99/1.22 | 99/1.10 vs 99/1.32 | 99/1.35 vs 97/1.76 | 99/2.03 vs 97/2.75 | 99/2.14 vs 94/3.39 | 81/3.78 vs 76/4.81 |
+| Wall 0.2 | 100/1.00 vs 100/1.01 | 100/1.01 vs 98/1.30 | 99/1.21 vs 95/2.01 | 97/2.00 vs 89/3.20 | 97/2.06 vs 83/4.00 | 79/3.73 vs 51/6.27 |
+| Wall 0.5 | 100/1.00 vs 100/1.01 | 100/1.00 vs 99/1.16 | 100/1.16 vs 98/1.49 | 99/2.01 vs 96/2.72 | 99/2.02 vs 95/3.09 | 91/2.90 vs 71/4.77 |
+| Wall 1.0 (control) | 100/1.00 vs 100/1.00 | 100/1.00 vs 100/1.00 | 100/1.14 vs 100/1.00 | 100/2.06 vs 100/2.00 | 100/2.03 vs 100/2.00 | 99/2.27 vs 99/2.08 |
+| Wall 1.5 | 100/1.00 vs 100/1.03 | 100/1.01 vs 99/1.22 | 100/1.31 vs 98/1.67 | 100/2.07 vs 97/2.76 | 99/2.28 vs 96/3.28 | 95/2.71 vs 93/3.35 |
+| Block-block 0.2 | 100/1.00 vs 100/1.03 | 100/1.00 vs 100/1.05 | 99/1.18 vs 98/1.30 | 100/2.00 vs 99/2.20 | 96/2.32 vs 96/2.40 | 97/2.33 vs 93/2.68 |
+| Block-block 0.5 | 100/1.00 vs 99/1.09 | 100/1.00 vs 100/1.04 | 99/1.15 vs 99/1.16 | 100/2.00 vs 100/2.05 | 100/2.01 vs 99/2.17 | 97/2.27 vs 97/2.35 |
+| Block-block 1.0 (control) | 100/1.00 vs 100/1.00 | 100/1.00 vs 100/1.00 | 100/1.03 vs 100/1.00 | 100/2.00 vs 100/2.00 | 100/2.01 vs 100/2.00 | 98/2.17 vs 99/2.08 |
+| Block-block 1.5 | 100/1.00 vs 100/1.00 | 100/1.00 vs 100/1.02 | 100/1.04 vs 99/1.11 | 100/2.00 vs 100/2.06 | 100/2.03 vs 100/2.10 | 99/2.12 vs 97/2.31 |
+| Whole-scene car, pooled | 100/1.01 vs 99/1.11 | 100/1.06 vs 98/1.35 | 99/1.40 vs 96/1.73 | 98/2.05 vs 96/2.77 | 97/2.25 vs 92/3.25 | 90/3.00 vs 84/3.79 |
+| Whole-scene wall, pooled | 100/1.00 vs 100/1.01 | 100/1.01 vs 99/1.17 | 100/1.22 vs 98/1.56 | 99/2.09 vs 96/2.66 | 98/2.17 vs 94/3.11 | 91/2.96 vs 78/4.19 |
+| Whole-scene block-block, pooled | 100/1.00 vs 100/1.03 | 100/1.00 vs 100/1.03 | 100/1.09 vs 99/1.13 | 100/2.00 vs 100/2.09 | 98/2.15 vs 99/2.19 | 97/2.33 vs 96/2.43 |
+| Whole-scene mass, door movable, pooled | 99/1.17 vs 96/2.30 | 97/1.71 vs 87/3.63 | 90/2.78 vs 82/4.30 | 85/3.37 vs 74/5.38 | 76/4.32 vs 72/5.77 | 63/5.39 vs 66/6.16 |
+| Whole-scene mass, a door object immovable, pooled | 1.02 vs 7.37 | 1.20 vs 7.41 | 1.31 vs 8.44 | 1.99 vs 8.92 | 1.88 vs 8.22 | 1.72 vs 4.02 |
+
+The full per-row tables, with median pushes, the solved-within-k curve, the gave-up counts and both rule 2c readings with their numbers, are in [the Q4 tables](EXP-2026-12-14-unknown-physics-pushes-q4-tables.md) (`scripts/hidden_physics/q4_report.py --table`, outputs `q4_v2/<family>_table.md`).
+
+Solved within k pushes. Identify's curve stops rising by k = 3: in every family but whole-scene mass at least 99.3% of its runs end within three pushes, opened or given up (whole-scene mass 95.2%). The nominal-belief planner's curve keeps rising to k = 10. Solved within 1, 2, 3, 5, 10 pushes, %, identify vs nominal:
+
+| Row | Identify | Nominal-belief |
+|---|---|---|
+| 0.5 kg, one-push hard | 6 53 90 90 90 | 3 7 15 32 64 |
+| 0.5 kg, two-push hard | 0 6 18 18 18 | 0 0 2 5 29 |
+| Wall 0.2, two-push hard | 7 69 77 79 79 | 4 38 44 46 51 |
+| Floor 2.0, two-push hard | 0 26 78 80 80 | 0 6 20 63 75 |
+| Car 0.2, two-push hard | 0 65 87 87 87 | 0 35 51 65 74 |
+
+At 0.5 kg on two-push hard problems the nominal-belief planner overtakes identify between 5 and 10 pushes.
+
+How identify stops, over every non-control world, tier and horizon. "Gave up on a solvable problem" counts runs where identify gave up on a problem that the two-push oracle solves in that world or that the nominal-belief planner solved.
+
+| Family | Identify: opened / gave up / 10 pushes / pool empty | Identify gave up, oracle-solvable / nominal solved / either | Nominal-belief: opened / gave up / 10 pushes / pool empty |
+|---|---|---|---|
+| Mass 0.2 kg | 575 / 25 / 0 / 0 | 4 / 5 / 9 | see the full tables |
+| Mass 0.3 kg | 525 / 75 / 0 / 0 | 3 / 33 / 36 | |
+| Mass 0.5 kg | 405 / 195 / 0 / 0 | 1 / 47 / 48 | |
+| Mass 1.0 kg | 157 / 442 / 0 / 1 | 0 / 6 / 6 | |
+| Mass, all five non-control levels | 1665 / 1334 / 0 / 1 | 8 / 92 / 99 | 1431 / 383 / 1184 / 2 |
+| Floor | 1728 / 72 / 0 / 0 | 9 / 17 / 25 | 1608 / 179 / 12 / 1 |
+| Car-block | 1742 / 58 / 0 / 0 | 7 / 4 / 11 | 1660 / 125 / 15 / 0 |
+| Block-wall | 1755 / 45 / 0 / 0 | 12 / 1 / 13 | 1658 / 131 / 11 / 0 |
+| Block-block | 1787 / 13 / 0 / 0 | 1 / 1 / 2 | 1776 / 24 / 0 / 0 |
+| Whole-scene car | 5838 / 159 / 3 / 0 | 23 / 11 / 32 | 5661 / 300 / 39 / 0 |
+| Whole-scene wall | 5871 / 129 / 0 / 0 | 41 / 9 / 45 | 5645 / 331 / 24 / 0 |
+| Whole-scene block-block | 5949 / 50 / 1 / 0 | 19 / 13 / 21 | 5932 / 68 / 0 / 0 |
+| Whole-scene mass, movable and immovable together | 4534 / 1381 / 85 / 0 | 132 / 247 / 311 | 4231 / 569 / 1195 / 5 |
+
+Why identify gives up on problems the nominal-belief planner solves at 0.3 and 0.5 kg. In all 80 such runs identify's belief was the true level alone, it had made one push, and the nominal-belief planner needed more than two pushes. Identification worked; in the true level no plan of two pushes or fewer opens the goal, and the planner reads that as unsolvable. The nominal-belief planner, believing 0.1 kg, keeps finding pushes it thinks will open, and the short pushes of a heavy block add up. These runs are why identify solves fewer than the nominal-belief planner on two-push hard problems at 0.5 kg (18 against 29). UNVERIFIED HYPOTHESIS: a deeper lookahead, or pushing on when no two-push plan exists, would recover these runs; not run.
+
+Whole-scene mass is where the wrong model class shows. In 972 of the 5,116 identify runs with a movable door (19%), some push matched no candidate level and identify kept the closest one; at 0.2 to 0.5 kg in the door sweep that happened in 6 of 1,800. The candidates move every door object together and leave the other blocks at 0.1 kg, while in these worlds each block draws its own mass. On two-push hard problems the oracle solves, identify gave up on 26; in 21 of them every observation matched one level after one push, and that level has no two-push plan in the simulator while the true world does. That is the one oracle-solvable rule 2c failure in the study: the nominal-belief planner loses 9.4 points and 1.40 pushes, identify wins back 2.0 points and 0.59 pushes, short of the 0.70 needed.
+
+What identifying costs when the physics is nominal. At the control level the nominal-belief planner has the right model, so identify's extra pushes there are the price of hedging its first push over levels that turned out wrong. On one-push hard problems it spends 0.03 to 0.28 more pushes for the same success (mass 1.28 vs 1.00; solved within one push 80 vs 100). On two-push hard problems it solves 93 vs 99 (mass), 96 vs 99 (floor) and 98 to 99 vs 99 (car, wall, block-block), spending 0.08 to 0.53 more pushes; the lost runs are gave-ups on problems both the oracle and the nominal-belief planner solve (mass 7, floor 4).
+
+Problem 543 (two-push hard) is why that tier's control baseline reads 99, not 100. At the control level no push in the nominal-belief planner's 75-push pool solves it within two, and namo_worker's two-push map also marks it unsolvable at car friction 1.0 and 1.5 (solvable at 0.2 and 0.5). The frozen certificate says it is solvable; UNVERIFIED HYPOTHESIS: a cross-box knife-edge contact.
+
+Not a Q4 answer, informs Q3 for more than one push. At the control level the nominal-belief planner is the planner that knows the physics, so the paragraph above is also what knowing the physics in advance is worth there: 0.0 to 0.3 pushes on one-push problems, and 0.1 to 0.5 pushes plus up to 6 points on two-push hard. At other levels no arm knew the true level from the start, so the closed loop gives no multi-push Q3 number there.
+
+Supporting runs, two pushes only. Two-push first cut, mass sweep, one-push problems (`scripts/hidden_physics/identify_plan.py`, `identify_dm_v2/summary.txt`, 300 of 300 problems, 40 and 277 on westeros). Every arm makes the same first push, the one that opens in the most of the six levels (ties: one that opens in the frozen scene). Identify then keeps the levels consistent with what that push did and takes the second push that opens in most of them. Best = the best second push in the true level, the ceiling for any second push after that first one. Solved within two pushes, %:
 
 | Level | Tier | First push alone | Repeat | Same contact | Identify | Best | Pinned after push 1 |
 |---|---|---|---|---|---|---|---|
