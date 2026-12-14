@@ -23,11 +23,11 @@ The question: does not knowing the blocks' physics create a real problem for SPA
 
 | | Question | Test | Decision rule | Status |
 |---|---|---|---|---|
-| Q1 | Does unknown physics hurt at all? | One-push flip check on set v2: does a nominal opener still open, does any push open | None; descriptive. Rules 3 and 4 fix which levels count | Open. v2 flip check (namo_worker). Controls pass: dm010, df10, dc10, dw10, db10 match frozen on 515 pushes |
+| Q1 | Does unknown physics hurt at all? | One-push flip check on set v2: does a nominal opener still open, does any push open | None; descriptive. Rules 3 and 4 fix which levels count | Answered for one-push problems on the five door sweeps: yes, mass and floor friction hurt hard and medium problems a lot, car and wall friction less, block-block friction barely (`flip_check_v2`, namo_worker). Two-push problems open (v2 two-push map) |
 | Q2 | Is the damage in success rate or in number of pushes? | SPAR and Random closed loop on v2 against a fresh frozen baseline | Rule 2a, 2b; 2d for the friction families | Open. namo_worker, all 62 worlds |
-| Q3 | Would knowing the physics in advance have helped? | Oracle minus best blind push; best blind minus nominal | None written; reported as numbers | Open. Needs the v2 flip check and the v2 two-push map |
-| Q4 | Does identifying the physics from pushes cut the number of pushes? (Dhruv's hypothesis) | Closed-loop identify-then-plan against the nominal-belief planner | Rule 2c; 2d for the friction families | Open. Planner built (`40635a6a`), correctness check running |
-| Q5 | Does a simple rule do as well? | Push again at the same contact against the best second push | Rule 1 | Open. v1 preview running; v2 rerun after the v2 flip check |
+| Q3 | Would knowing the physics in advance have helped? | Oracle minus best blind push; best blind minus nominal | None written; reported as numbers | First push answered on the door sweeps (`q3_v2/summary.txt`): knowing the level would add up to 11-33 points at the heavy mass and high floor-friction levels, 8-18 on hard for car and wall friction, about 0 for block-block. Multi-push answer comes from the closed loop |
+| Q4 | Does identifying the physics from pushes cut the number of pushes? (Dhruv's hypothesis) | Closed-loop identify-then-plan against the nominal-belief planner | Rule 2c; 2d for the friction families | Open. Closed-loop pair running on Amarel, all 600 problems, five door sweeps. One push pins the mass level in 93-100% of problems (`pin_down_v2`) |
+| Q5 | Does a simple rule do as well? | Push again at the same contact against the best second push | Rule 1 | Open. v2 rerun on dm020-dm050 running (SLURM 2049093) |
 
 ## Decision rule
 
@@ -133,7 +133,27 @@ Contact count: SLURM 2048918 on rlab1, problems 40 and 277 on arrakis, results `
 
 ### Q1. Does unknown physics hurt at all?
 
-Open. Set v2 flip check running (namo_worker). The control worlds reproduce the frozen scene exactly, so any change in the other worlds comes from the physics change.
+Yes, for one push. One-push problems, set v2 door sweeps, every first push of the pool in every world (`flip_check_v2/<family>/report_levels.json`, namo_worker, 2026-12-14). The control levels (dm010, df10, dc10, dw10, db10) match the frozen scene on all 31,435 pushes, so every change below comes from the physics. Each cell: share of problems where some push still opens / share of nominal openers that still open, %.
+
+| Level | Easy | Medium | Hard |
+|---|---|---|---|
+| mass 0.2 kg (dm020) | 100 / 86.9 | 78 / 49.6 | 25 / 15.8 |
+| mass 0.3 kg (dm030) | 99 / 76.7 | 68 / 32.4 | 16 / 7.5 |
+| mass 0.5 kg (dm050) | 90 / 57.8 | 41 / 15.5 | 7 / 4.1 |
+| mass 1.0 kg, creep-only (dm100) | 60 / 21.4 | 11 / 4.0 | 5 / 2.1 |
+| mass 5.0 kg, immovable (dm500) | 1 / 0.1 | 0 / 0 | 0 / 0 |
+| floor 0.5 (df05) | 99 / 94.7 | 99 / 89.7 | 86 / 73.5 |
+| floor 1.5 (df15) | 100 / 89.9 | 83 / 57.9 | 39 / 21.5 |
+| floor 2.0 (df20) | 99 / 81.8 | 71 / 44.3 | 24 / 10.4 |
+| car 0.2 (dc02) | 100 / 96.2 | 99 / 91.2 | 74 / 55.4 |
+| car 0.5 (dc05) | 100 / 97.8 | 99 / 91.5 | 86 / 75.0 |
+| car 1.5 (dc15) | 99 / 95.8 | 99 / 91.8 | 84 / 73.3 |
+| wall 0.2 (dw02) | 100 / 97.6 | 99 / 92.4 | 91 / 73.4 |
+| wall 0.5 (dw05) | 100 / 98.8 | 100 / 96.3 | 91 / 81.1 |
+| wall 1.5 (dw15) | 100 / 99.1 | 100 / 95.2 | 78 / 68.3 |
+| block 0.2 / 0.5 / 1.5 (db02 / db05 / db15) | 100 / 99+ | 100 / 98+ | 92-97 / 90-97 |
+
+Mass and floor friction hurt most: at 0.2 kg only 25 of 100 hard problems keep any single push that opens. Car and wall friction cost hard problems 9-26 points; block-block friction 3-8. The 5 kg door is immovable as intended (one easy problem still opens; not checked which push). Two-push problems: open, waiting for the v2 two-push map. Whole-scene worlds: wm flip check done, not read yet.
 
 ### Q2. Is the damage in success rate or in number of pushes?
 
@@ -141,15 +161,27 @@ Open. SPAR and Random closed loop on all 62 worlds (namo_worker).
 
 ### Q3. Would knowing the physics in advance have helped?
 
-Open. Needs the v2 flip check (best blind push, nominal opener) and the v2 two-push map (oracle).
+For the first push, yes at the heavy mass and high friction levels. `scripts/hidden_physics/q3_levels.py` on `flip_check_v2` (`q3_v2/summary.txt`). Per problem and level: oracle = some push opens in the true level; best blind = the push that opens in the most other levels of the family, tried in the held-out one; nominal = share of frozen openers that still open. Each cell: oracle minus best blind / best blind minus nominal, points.
+
+| Level | Easy | Medium | Hard |
+|---|---|---|---|
+| dm020 / dm030 / dm050 | +2 +11 / +10 +12 / +29 +3 | +11 +17 / +24 +12 / +26 -1 | +11 -2 / +11 -3 / +2 +1 |
+| df05 / df15 / df20 | +4 0 / +4 +6 / +22 -5 | +9 0 / +12 +13 / +33 -6 | +16 -4 / +17 +1 / +13 +1 |
+| dc02 / dc05 / dc15 | +4 0 / +6 -4 / +5 -2 | +8 0 / +14 -7 / +10 -3 | +17 +2 / +8 +3 / +8 +3 |
+| dw02 / dw05 / dw15 | 0 +2 / 0 +1 / +2 -1 | +4 +3 / +5 -1 / +14 -9 | +18 0 / +8 +2 / +15 -5 |
+| db02 / db05 / db15 | +2 -1 / +1 -1 / 0 +1 | +3 -1 / +2 -1 / +1 0 | 0 +2 / +1 +2 / 0 0 |
+
+Knowing the level in advance would add 10-33 points of first-push success at the heavy mass and high floor-friction levels on medium problems, 11-18 on hard for most friction levels, and almost nothing for block-block friction. A single blind push chosen to work across levels beats a nominal opener on easy and medium mass (+11 to +17) but not on hard problems, where it is within ±5 points of nominal. On hard at the control level the cross-level pick loses 8 points against nominal (92 vs 100): hedging costs when the physics is in fact nominal. This is the first push only; the multi-push answer comes from the closed loop (Q2, Q4).
 
 ### Q4. Does identifying the physics from pushes cut the number of pushes?
 
-Open. Closed-loop pair built; correctness check on 4 problems of the mass family running, then all door sweeps on Amarel.
+Open. Closed-loop pair running on Amarel, all 600 problems, the five door sweeps (jobs 65227808-12).
+
+Supporting count, how often one push identifies the level (`scripts/hidden_physics/pin_down.py` on `flip_check_v2`, `pin_down_v2/summary.txt`): after the push that opens in the most levels, only the true level is left in 93-100% of problems for mass, 89-99% for floor friction and 89-98% for car friction. Wall friction: 15-66%; block-block friction: 3-19%. Those two rarely pin because the first push often never presses the door object against a wall or another block, so their friction leaves no trace; in 62-89% of problems all four levels stay consistent. Where the friction leaves no trace on a push it also cannot change that push's outcome.
 
 ### Q5. Does a simple rule do as well?
 
-Open. The re-push rerun on dm020, dm030 and dm050 waits for the v2 flip check. The v1 preview is background only.
+Open. Re-push on dm020, dm030 and dm050, all tiers, running on rlab1 (SLURM 2049093). The v1 preview is background only.
 
 ### Findings outside the five questions
 
