@@ -176,7 +176,29 @@ Lost one-push problems that two pushes still solve, namo_worker's map: door 0.2 
 
 ### Q2. Is the damage in success rate or in number of pushes?
 
-Open. SPAR and Random closed loop on all 62 worlds (namo_worker).
+In pushes, on the problems two pushes can still solve. SPAR's success barely moves there, and every level that fails rule 2a fails it on mean pushes.
+
+Setting and method. namo_worker's `report_rule2_v2.txt` (`scripts/hidden_physics/report_rule2.py`, `3164e929`): SPAR (3 seeds) and Random in the closed loop (`ppn`, 10 executed pushes), all 600 problems in all 62 worlds and the frozen scene, 302,400 runs, none missing. Both are policies: no simulator at decision time. Each row pairs a problem's run in the world with its run in the frozen scene, on the problems the two-push oracle solves in that world, with door-immovable problem-worlds left out (rule 4). Six rows per level: one-push and two-push problems, three tiers each.
+
+SPAR's verdict per level, and every row that is not "no problem" (success %, frozen → world; mean pushes, frozen → world):
+
+| Family | Verdict per level | Rows that are partial or problem |
+|---|---|---|
+| Mass | 0.2 partial, 0.3 partial, 0.5 problem; 1.0 problem (creep-only, decides nothing, rule 3) | 0.2: one-push medium 94.3 → 91.0, 1.68 → 2.30; one-push hard 87.9 → 85.5, 2.90 → 3.63. 0.3: one-push medium 1.61 → 2.46; one-push hard 2.87 → 3.83. 0.5: one-push easy 1.03 → 1.69 (partial); one-push medium 94.3 → 93.1, 1.67 → 3.13 (problem); one-push hard 86.9 → 82.3, 3.04 → 5.05 (problem) |
+| Floor friction | 0.5 none, 1.5 none, 2.0 partial | 2.0: one-push medium 1.68 → 2.32; one-push hard 2.88 → 3.69 |
+| Car-block friction | 0.2 partial, 0.5 none, 1.5 none | 0.2: one-push hard 2.69 → 3.45; two-push easy 3.39 → 3.93; two-push medium 79.3 → 72.0 (p = 0.009), 4.66 → 5.57 |
+| Block-wall friction | 0.2 problem, 0.5 none, 1.5 none | 0.2: two-push easy 3.39 → 4.04; two-push medium 74.9 → 65.6 (p = 1e-4), 4.90 → 6.00 (problem); two-push hard 6.74 → 7.55 |
+| Block-block friction | none at every level | |
+| Whole-scene mass, door movable (10 worlds pooled) | partial | one-push medium 1.55 → 2.26; one-push hard 2.87 → 3.82 |
+| Whole-scene car, wall, block-block friction | none | |
+
+No success drop on oracle-solvable problems reaches 10 points at any heavy-but-movable or friction level; the largest is 9.3 (block-wall 0.2, two-push medium). Every "problem" comes from a mean rise of at least 1 push. Rule 2b (no problem anywhere) fails, through extra pushes.
+
+At 0.5 kg the oracle-solvable rows and the all-problem rows tell different stories, so both are given (rule 2a both ways). Oracle-solvable problems per tier at 0.5 kg: one-push 100 / 82 / 66, two-push 31 / 12 / 7. On all problems, 5 of 6 rows are a problem: success drops 11.0 points on one-push hard (p = 9e-6), 5.3 on two-push easy, 25.0 on two-push medium (p = 3e-11) and 20.7 on two-push hard (p = 1e-9); mean pushes rise 1.8 to 2.9. Most of that loss is on problems the two-push oracle cannot solve at 0.5 kg. On the small two-push oracle sets SPAR does better in the world than in the frozen scene (two-push medium 33.3 → 58.3 on 12 problems); frozen success on that subset is low, so read it as a small sample.
+
+Immovable door object (rule 4). At 5 kg SPAR never stops before the budget: it spends 9.92 to 10.00 pushes and solves at most 1%. In whole-scene mass worlds where some door object drew 5 kg, it spends 6.84 to 9.89 pushes, solves 3 to 40% (another door object can still open), and never stops early either. Random behaves the same.
+
+Caveats (namo_worker). Pooled whole-scene p-values come out too small, because the 10 worlds of a family share one frozen run per problem. SPAR's frozen success here is a policy's (one-push hard 88%, two-push hard 51%), far below the closed-loop planners of Q4, which search with a simulator; the two groups are not compared directly.
 
 ### Q3. Would knowing the physics in advance have helped?
 
