@@ -49,6 +49,12 @@ stop near 0.55-0.6 kg at floor friction 1.0; beyond that the block moves only th
 - wm00..wm09: every block's mass drawn by sha256(problem, world, block) from 0.1 kg p=0.25, 0.2 p=0.25, 0.3 p=0.2,
   0.5 p=0.2, 5.0 (immovable) p=0.1. The creep-only 1.0 kg level is left out. Rows carry door_immovable.
 - wc00..wc09: every block's car friction drawn the same way from 0.2, 0.5, 1.0, 1.5 at p=0.25 each.
+- dw02, dw05, dw10 (control), dw15: the door objects' friction against every wall geom; db02, db05, db10 (control),
+  db15: against every other movable block. Walls and blocks both default to friction 1 0.005 0.0001 and condim 4, so
+  the 1.0 pair is friction "1 1 0.005 0.0001 0.0001". push_contacts.py found these contacts common: 69% of first-push
+  openers touch a wall or another block (86% on hard).
+- ww00..ww09: every block's wall friction drawn by hash from 0.2, 0.5, 1.0, 1.5 at p=0.25 each; wb00..wb09: every pair
+  of blocks draws its friction the same way, keyed by the sorted pair.
 
 Usage:
   python scripts/hidden_physics/make_variants.py --problems <input/one_keyhole> --out <dir> [--variant com40 ...]
@@ -88,6 +94,10 @@ VARIANTS_V2 = {
     **{f"dc{round(mu * 10):02d}": dict(scope="door", car_mu=mu) for mu in (0.2, 0.5, 1.0, 1.5)},
     **{f"wm{k:02d}": dict(scope="all", mass_levels=WHOLE_MASS) for k in range(10)},
     **{f"wc{k:02d}": dict(scope="all", car_levels=WHOLE_CAR) for k in range(10)},
+    **{f"dw{round(mu * 10):02d}": dict(scope="door", wall_mu=mu) for mu in (0.2, 0.5, 1.0, 1.5)},
+    **{f"db{round(mu * 10):02d}": dict(scope="door", block_mu=mu) for mu in (0.2, 0.5, 1.0, 1.5)},
+    **{f"ww{k:02d}": dict(scope="all", wall_levels=WHOLE_CAR) for k in range(10)},
+    **{f"wb{k:02d}": dict(scope="all", block_levels=WHOLE_CAR) for k in range(10)},
 }
 CAR_GEOMS = ("front_chassis_collision", "rear_chassis_collision", "left_wheel_collision", "right_wheel_collision")
 BLOCK = re.compile(r'(?P<geom><geom name="(?P<name>obstacle_\d+_movable)" [^>]*/>)')
@@ -160,10 +170,28 @@ def make_v2(xml, problem_id, spec, variant, door_objects):
         if "car_mu" in spec or "car_levels" in spec:
             entry["car_friction"] = mu = spec["car_mu"] if "car_mu" in spec else pick(spec["car_levels"], uniforms(problem_id, variant, name, "car", n=1)[0])
             pairs.extend(f'<pair geom1="{g}" geom2="{name}" condim="4" friction="{mu!r} {mu!r} 0.005 0.0001 0.0001" />' for g in CAR_GEOMS)
+        if "wall_mu" in spec or "wall_levels" in spec:
+            entry["wall_friction"] = mu = spec["wall_mu"] if "wall_mu" in spec else pick(spec["wall_levels"], uniforms(problem_id, variant, name, "wall", n=1)[0])
+            pairs.extend(f'<pair geom1="{name}" geom2="{w}" condim="4" friction="{mu!r} {mu!r} 0.005 0.0001 0.0001" />' for w in walls)
         blocks[name] = entry
         return tag
 
+    walls = re.findall(r'<geom name="(wall_\d+)"', xml)
+    movables = [m.group("name") for m in BLOCK.finditer(xml)]
+    assert walls and all(f'<geom name="{w}" condim="4"' in xml and f'name="{w}" condim="4" friction' not in xml for w in walls)
     xml = BLOCK.sub(edit, xml)
+    if "block_mu" in spec or "block_levels" in spec:   # one pair per pair of blocks, a changed block on at least one side
+        changed = set(blocks)
+        for i, a in enumerate(movables):
+            for b in movables[i + 1:]:
+                if a not in changed and b not in changed:
+                    continue
+                key = "|".join(sorted((a, b)))
+                mu = spec["block_mu"] if "block_mu" in spec else pick(spec["block_levels"], uniforms(problem_id, variant, key, "block", n=1)[0])
+                for x, y in ((a, b), (b, a)):
+                    if x in changed:
+                        blocks[x].setdefault("block_friction", {})[y] = mu
+                pairs.append(f'<pair geom1="{a}" geom2="{b}" condim="4" friction="{mu!r} {mu!r} 0.005 0.0001 0.0001" />')
     if pairs:
         xml = xml.replace("</worldbody>", "</worldbody>\n  <contact>" + "".join("\n    " + p for p in pairs) + "\n  </contact>", 1)
     assert blocks and (spec["scope"] == "all" or set(blocks) == set(door_objects)), (problem_id, door_objects)
