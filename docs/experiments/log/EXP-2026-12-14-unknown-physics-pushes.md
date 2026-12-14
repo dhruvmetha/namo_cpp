@@ -344,10 +344,10 @@ How identify stops, over every non-control world, tier and horizon. "Gave up on 
 | Family | Identify: opened / gave up / 10 pushes / pool empty | Identify gave up, oracle-solvable / nominal solved / either | Nominal-belief: opened / gave up / 10 pushes / pool empty |
 |---|---|---|---|
 | Mass 0.2 kg | 575 / 25 / 0 / 0 | 4 / 5 / 9 | see the full tables |
-| Mass 0.3 kg | 525 / 75 / 0 / 0 | 3 / 33 / 36 | |
+| Mass 0.3 kg | 525 / 75 / 0 / 0 | 3 / 33 / 35 | |
 | Mass 0.5 kg | 405 / 195 / 0 / 0 | 1 / 47 / 48 | |
 | Mass 1.0 kg | 157 / 442 / 0 / 1 | 0 / 6 / 6 | |
-| Mass, all five non-control levels | 1665 / 1334 / 0 / 1 | 8 / 92 / 99 | 1431 / 383 / 1184 / 2 |
+| Mass, all five non-control levels, 5 kg included | 1665 / 1334 / 0 / 1 | 8 / 92 / 99 | 1431 / 383 / 1184 / 2 |
 | Floor | 1728 / 72 / 0 / 0 | 9 / 17 / 25 | 1608 / 179 / 12 / 1 |
 | Car-block | 1742 / 58 / 0 / 0 | 7 / 4 / 11 | 1660 / 125 / 15 / 0 |
 | Block-wall | 1755 / 45 / 0 / 0 | 12 / 1 / 13 | 1658 / 131 / 11 / 0 |
