@@ -17,6 +17,18 @@ Branch `hidden-physics`, worktree `namo-hidden-physics`. Follows [EXP-2026-11-30
 
 The question: does not knowing the blocks' physics create a real problem for SPAR, or does a physics-blind policy, allowed to push again, do nearly as well as knowing the physics?
 
+## The five questions
+
+[USER 2026-12-14, relayed by fauna: "Always use the questions as the base to answer based on the results".] Every result below answers one of these, per family and tier, or says it answers none.
+
+| | Question | Test | Decision rule | Status |
+|---|---|---|---|---|
+| Q1 | Does unknown physics hurt at all? | One-push flip check on set v2: does a nominal opener still open, does any push open | None; descriptive. Rules 3 and 4 fix which levels count | Open. v2 flip check (namo_worker). Controls pass: dm010, df10, dc10, dw10, db10 match frozen on 515 pushes |
+| Q2 | Is the damage in success rate or in number of pushes? | SPAR and Random closed loop on v2 against a fresh frozen baseline | Rule 2a, 2b; 2d for the friction families | Open. namo_worker, all 62 worlds |
+| Q3 | Would knowing the physics in advance have helped? | Oracle minus best blind push; best blind minus nominal | None written; reported as numbers | Open. Needs the v2 flip check and the v2 two-push map |
+| Q4 | Does identifying the physics from pushes cut the number of pushes? (Dhruv's hypothesis) | Closed-loop identify-then-plan against the nominal-belief planner | Rule 2c; 2d for the friction families | Open. Planner built (`40635a6a`), correctness check running |
+| Q5 | Does a simple rule do as well? | Push again at the same contact against the best second push | Rule 1 | Open. v1 preview running; v2 rerun after the v2 flip check |
+
 ## Decision rule
 
 Written 2026-12-14, before any multi-push result existed. Known when it was written: the stall test below, and the Nov 30 one-push numbers on the v1 worlds (background only, see the end of Result).
@@ -119,7 +131,31 @@ Contact count: SLURM 2048918 on rlab1, problems 40 and 277 on arrakis, results `
 
 ## Result
 
-### Stall test
+### Q1. Does unknown physics hurt at all?
+
+Open. Set v2 flip check running (namo_worker). The control worlds reproduce the frozen scene exactly, so any change in the other worlds comes from the physics change.
+
+### Q2. Is the damage in success rate or in number of pushes?
+
+Open. SPAR and Random closed loop on all 62 worlds (namo_worker).
+
+### Q3. Would knowing the physics in advance have helped?
+
+Open. Needs the v2 flip check (best blind push, nominal opener) and the v2 two-push map (oracle).
+
+### Q4. Does identifying the physics from pushes cut the number of pushes?
+
+Open. Closed-loop pair built; correctness check on 4 problems of the mass family running, then all door sweeps on Amarel.
+
+### Q5. Does a simple rule do as well?
+
+Open. The re-push rerun on dm020, dm030 and dm050 waits for the v2 flip check. The v1 preview is background only.
+
+### Findings outside the five questions
+
+#### Stall test
+
+Informs Q1 and rules 3 and 4: it sets which mass levels are heavy-but-movable (0.2 to 0.5 kg), creep-only (1.0) and immovable (5.0).
 
 The car never stalls outright in this simulator. Push distance falls smoothly with mass. Centre push, 7 × 7 cm block:
 
@@ -138,7 +174,7 @@ Block size moves these by a few points. At 5 and 10 kg every depth-2 and depth-4
 
 Why it never stalls. With pip mujoco 3.2.7 on the same XML, the wheel servo holds the commanded 5.2 cm/s surface speed at every mass, so the wheels slip and the chassis slows. The car's push force tops out near 5 to 6 N (single-step contact readings, noisy). By Coulomb friction the car should then stop near 0.55 to 0.6 kg at floor friction 1.0. It does not: at 1 kg the car pressed with 5.1 N against a 9.8 N sliding threshold and the block still moved 1.3 cm in 2 s. Past about 0.6 kg the block moves only through MuJoCo's soft-contact creep, which a real car would not get.
 
-Mass is not floor friction at equal friction × mass. Friction shortens the push more:
+Mass is not floor friction at equal friction × mass, so the mass and floor families are tested separately (informs Q1). Friction shortens the push more:
 
 | Friction × mass | Pushes (depth 4, cm) |
 |---|---|
@@ -148,7 +184,9 @@ Mass is not floor friction at equal friction × mass. Friction shortens the push
 
 The car still moves a 0.1 kg block at floor friction 3.0 (51% of today's distance), so df20 is the highest floor level. Car-block friction barely changes a centre push (22.7 to 25.0 cm across 0.2-1.5) but changes how far an off-centre push turns the block: the corner push at 0.1 kg turns it 37.5 degrees at 0.2, 18.2 at 1.0 and 71.6 at 1.5. Floor and car pairs at 1.0 reproduce no pair exactly.
 
-### Contacts: how often the pushed block touches walls and other blocks
+#### Contacts: how often the pushed block touches walls and other blocks
+
+Informs Q1: it is why the block-wall and block-block friction families exist.
 
 Every first push of the 300 one-push problems, frozen scene (`push_contacts_v1/summary.txt`). Of pushes that ran without a failure, the share where the pushed block touched another block / a wall / either:
 
@@ -160,11 +198,7 @@ Every first push of the 300 one-push problems, frozen scene (`push_contacts_v1/s
 
 Most openers push the block into or along a wall, and on hard problems nearly all do. So friction against walls and other blocks gets its own worlds.
 
-The same run explains why travel stops growing with depth in rooms. Median travel by depth is 38 / 76 / 95 / 102 / 106 mm. At depth 4, 77% of pushes have the block touching a wall, 19% touching another block, and 20% end on the stuck abort with the motion kept. Pushes that touch nothing and do not stop early travel 39 / 86 / 131 / 177 / 227 mm, the open-floor distances. The car keeps pushing; the block runs into the room.
-
-### Pending
-
-All on set v2: flip check on the 62 worlds and the two-push map (namo_worker); the pin-down count, re-push and two-push identify on dm020-dm050 and the friction sweeps; the closed-loop identify and nominal-belief pair, mass family first, then car-block friction; SPAR and Random closed loop.
+Wall saturation (informs Q3 and Q5: a heavier door object's longest push lands short, and a second push is the allowed answer). The same run explains why travel stops growing with depth in rooms. Median travel by depth is 38 / 76 / 95 / 102 / 106 mm. At depth 4, 77% of pushes have the block touching a wall, 19% touching another block, and 20% end on the stuck abort with the motion kept. Pushes that touch nothing and do not stop early travel 39 / 86 / 131 / 177 / 227 mm, the open-floor distances. The car keeps pushing; the block runs into the room.
 
 ### Background: Nov 30 v1 worlds, not evidence
 
