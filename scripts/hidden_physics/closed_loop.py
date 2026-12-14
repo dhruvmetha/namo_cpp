@@ -17,6 +17,9 @@ Ends: opened; gave_up (no push solves any believed world within two); pool_empty
 that fails or moves nothing in the true world goes on a tabu list until the state changes; it still costs a push.
 A push opens at 20% of the target points (goal_open_pts), as everywhere in this study. No learning.
 
+--truth runs other true worlds against the same candidates, e.g. the whole-scene worlds wm00-wm09 against the door-mass
+levels: there the truth is outside the candidate set, so identification can only find the closest level.
+
 Usage:
   python scripts/hidden_physics/closed_loop.py --problems <input/one_keyhole> --variants <keyhole600_variants_v2> \
       --world dm010 --world dm020 ... --nominal dm010 --tier hard ... --config <yaml> --post-restore-ids ids.json \
@@ -186,7 +189,7 @@ def poses_of(sim, world, state):
     return poses(env)
 
 
-def unit(problems, row, worlds, nominal, variants, config, primitives, post_restore, budget, order, destination):
+def unit(problems, row, worlds, truths, nominal, variants, config, primitives, post_restore, budget, order, destination):
     from run_one_keyhole_frozen import initialize
     from namo.strategies import PrimitiveGoalStrategy
     import eval_bestfirst as sandbox
@@ -196,13 +199,13 @@ def unit(problems, row, worlds, nominal, variants, config, primitives, post_rest
     planner, _, _ = sandbox._make_planner("uniform", "", 3)
     planner.prim = PrimitiveGoalStrategy(data_dir=primitives, primitive_prefix="1x_car_d5_")
     envs, start = {}, None
-    for w in worlds:
+    for w in dict.fromkeys(worlds + truths):
         env, xml, goal, _, initial, task, _ = initialize(problems, row, config, post_restore, variants[w])
         envs[w], start = env, initial
     sim = World(envs, planner, goal, xml, tuple(task["boundary_objects"]), row)
     out = dict(index=row["index"], problem_id=row["problem_id"], difficulty=row["difficulty"], horizon=row["horizon"],
-               worlds=list(worlds), nominal=nominal, order=order, budget=budget, pool0=len(sim.pool(start)), runs={})
-    for truth in worlds:
+               worlds=list(worlds), truths=list(truths), nominal=nominal, order=order, budget=budget, pool0=len(sim.pool(start)), runs={})
+    for truth in truths:
         for arm in ("identify", "nominal"):
             computed, asked, t0 = sim.computed, sim.asked, time.time()
             belief = list(worlds) if arm == "identify" else [nominal]
@@ -224,7 +227,7 @@ def summarize(out, oracle_path):
     print(f"{len(rows)} problems, order {rows[0]['order']}, budget {budget}. success = opened within the budget; "
           f"mean pushes counts unsolved runs at {budget}; median over solved; within k = solved within k pushes")
     for horizon, tier in [(h, t) for h in (1, 2) for t in ("easy", "medium", "hard")]:
-        for truth in rows[0]["worlds"]:
+        for truth in rows[0]["truths"]:
             for arm in ("identify", "nominal"):
                 rs = [r["runs"][f"{arm}|{truth}"] for r in rows if (r["horizon"], r["difficulty"]) == (horizon, tier)]
                 if not rs:
@@ -263,6 +266,8 @@ def main():
     parser.add_argument("--variants", type=Path)
     parser.add_argument("--world", action="append")
     parser.add_argument("--nominal")
+    parser.add_argument("--truth", action="append", help="true worlds (default: the candidate worlds); a whole-scene "
+                        "world here is outside the candidate set, so the identify arm's model is wrong by design")
     parser.add_argument("--tier", action="append")
     parser.add_argument("--horizon", type=int, action="append", help="1 and/or 2 (default both: all 600 problems)")
     parser.add_argument("--config")
@@ -286,7 +291,7 @@ def main():
     variants = {}
     for line in (args.variants / "manifest.jsonl").read_text().splitlines():
         entry = json.loads(line)
-        if entry["variant"] in args.world:
+        if entry["variant"] in args.world + (args.truth or []):
             variants.setdefault(entry["index"], {})[entry["variant"]] = dict(entry, root=str(args.variants))
     post_restore = set(json.loads(args.post_restore_ids.read_text()))
     units = [r["index"] for r in rows if r["horizon"] in (args.horizon or (1, 2)) and r["difficulty"] in args.tier
@@ -299,8 +304,9 @@ def main():
     failures = 0
     with ProcessPoolExecutor(max_workers=max(1, min(args.workers, len(pending))),
                              mp_context=multiprocessing.get_context("fork")) as pool:
-        futures = [pool.submit(unit, args.problems, rows[i], args.world, args.nominal, variants[i], args.config,
-                               args.primitives, post_restore, args.budget, args.order, destination(i)) for i in pending]
+        futures = [pool.submit(unit, args.problems, rows[i], args.world, args.truth or args.world, args.nominal,
+                               variants[i], args.config, args.primitives, post_restore, args.budget, args.order,
+                               destination(i)) for i in pending]
         for future in as_completed(futures):
             try:
                 index, computed, seconds = future.result()
