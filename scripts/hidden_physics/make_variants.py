@@ -33,8 +33,26 @@ bm020, bm030, bm050 set its mass to 0.05/0.1/0.2/0.3/0.5 kg; bc00, bc20, bc40, b
 0/20/40/60% of the way to the edge along the fixed per-block direction of com20/40/60. bm010 and bc00 are
 controls at today's values.
 
+Set v2 (--set v2, written to keyhole600_variants_v2; levels from scripts/hidden_physics/stall_test.py, 2026-12-14). The
+car has no force command and never stalls outright in this simulator: a depth-4 centre push moves a block 22.7 cm at
+0.1 kg, 14.5 at 0.3, 8.5 at 0.5, 2.5 at 1.0 and 0 at 5 kg. Its push force tops out near 5-6 N, so by Coulomb it should
+stop near 0.55-0.6 kg at floor friction 1.0; beyond that the block moves only through MuJoCo's soft-contact creep.
+- Mass goes through the geom's own mass attribute (MuJoCo computes the uniform box inertia from it), not an
+  <inertial>, so the 0.1 kg control is byte-identical to the frozen scene.
+- dm010 (control), dm020, dm030, dm050, dm100, dm500: the door objects' mass. dm100 is CREEP-ONLY (past the Coulomb
+  limit; draw no conclusion from it alone). dm500 is immovable: every depth 2-4 push aborts as stuck.
+- df05, df10 (control), df15, df20: the door objects' floor friction, one <pair> each as in mu05/mu15. The car still
+  moves a 0.1 kg block at 2.0 (14.3 cm at depth 4).
+- dc02, dc05, dc10 (control), dc15: the door objects' friction against the car, one <pair> per car geom (both chassis
+  boxes and both wheels). Car geoms default to friction 1 0.005 0.0001 and condim 3, blocks to the same friction and
+  condim 4; MuJoCo mixes by max, so the 1.0 pair is friction "1 1 0.005 0.0001 0.0001" and condim 4.
+- wm00..wm09: every block's mass drawn by sha256(problem, world, block) from 0.1 kg p=0.25, 0.2 p=0.25, 0.3 p=0.2,
+  0.5 p=0.2, 5.0 (immovable) p=0.1. The creep-only 1.0 kg level is left out. Rows carry door_immovable.
+- wc00..wc09: every block's car friction drawn the same way from 0.2, 0.5, 1.0, 1.5 at p=0.25 each.
+
 Usage:
   python scripts/hidden_physics/make_variants.py --problems <input/one_keyhole> --out <dir> [--variant com40 ...]
+  python scripts/hidden_physics/make_variants.py --set v2 --problems <input/one_keyhole> --out <v2 dir> [--variant dm050 ...]
 Writes <out>/<variant>/<xml_relative_path> and <out>/manifest.jsonl (one row per problem and variant).
 """
 
@@ -60,6 +78,18 @@ VARIANTS = {
     **{f"bm{round(m * 100):03d}": dict(blockers=dict(mass=m, com=0.0)) for m in (0.05, 0.1, 0.2, 0.3, 0.5)},
     **{f"bc{round(f * 100):02d}": dict(blockers=dict(mass=0.1, com=f)) for f in (0.0, 0.2, 0.4, 0.6)},
 }
+CREEP_ONLY = "past the Coulomb limit (about 0.55-0.6 kg at floor friction 1.0): the block moves only by soft-contact creep"
+WHOLE_MASS = ((0.1, 0.25), (0.2, 0.25), (0.3, 0.2), (0.5, 0.2), (5.0, 0.1))
+WHOLE_CAR = ((0.2, 0.25), (0.5, 0.25), (1.0, 0.25), (1.5, 0.25))
+VARIANTS_V2 = {
+    **{f"dm{round(m * 100):03d}": dict(scope="door", mass=m, **({"note": CREEP_ONLY} if m == 1.0 else {}))
+       for m in (0.1, 0.2, 0.3, 0.5, 1.0, 5.0)},
+    **{f"df{round(mu * 10):02d}": dict(scope="door", floor_mu=mu) for mu in (0.5, 1.0, 1.5, 2.0)},
+    **{f"dc{round(mu * 10):02d}": dict(scope="door", car_mu=mu) for mu in (0.2, 0.5, 1.0, 1.5)},
+    **{f"wm{k:02d}": dict(scope="all", mass_levels=WHOLE_MASS) for k in range(10)},
+    **{f"wc{k:02d}": dict(scope="all", car_levels=WHOLE_CAR) for k in range(10)},
+}
+CAR_GEOMS = ("front_chassis_collision", "rear_chassis_collision", "left_wheel_collision", "right_wheel_collision")
 BLOCK = re.compile(r'(?P<geom><geom name="(?P<name>obstacle_\d+_movable)" [^>]*/>)')
 MASS = 0.1
 
@@ -97,6 +127,47 @@ def inertial(tag, fraction, theta, mass=MASS):
     element = (f'<inertial pos="{pos[0]!r} {pos[1]!r} {pos[2]!r}" euler="0 0 {yaw!r}" mass="{mass!r}" '
                f'diaginertia="{inertia[0]!r} {inertia[1]!r} {inertia[2]!r}" />')
     return element, [ox, oy]
+
+
+def pick(levels, u):
+    """The level whose cumulative probability first exceeds u."""
+    total = 0.0
+    for value, probability in levels:
+        total += probability
+        if u < total:
+            return value
+    return levels[-1][0]
+
+
+def make_v2(xml, problem_id, spec, variant, door_objects):
+    """Set v2: change mass (the geom's attribute), floor friction or car friction of the door objects or every block."""
+    assert abs(sum(p for _, p in spec.get("mass_levels", ((0, 1),))) - 1) < 1e-12
+    assert "<contact>" not in xml and 'name="floor"' in xml and all(f'name="{g}"' in xml for g in CAR_GEOMS)
+    blocks, pairs = {}, []
+
+    def edit(match):
+        tag, name = match.group("geom"), match.group("name")
+        if spec["scope"] == "door" and name not in door_objects:
+            return tag
+        assert tag.count('mass="0.1"') == 1 and attr(tag, "type") == "box", tag
+        entry = {}
+        if "mass" in spec or "mass_levels" in spec:
+            entry["mass"] = spec["mass"] if "mass" in spec else pick(spec["mass_levels"], uniforms(problem_id, variant, name, "mass", n=1)[0])
+            tag = tag.replace('mass="0.1"', f'mass="{entry["mass"]!r}"')
+        if "floor_mu" in spec:
+            entry["floor_friction"] = mu = spec["floor_mu"]
+            pairs.append(f'<pair geom1="{name}" geom2="floor" condim="4" friction="{mu!r} {mu!r} 0.005 0.001 0.001" />')
+        if "car_mu" in spec or "car_levels" in spec:
+            entry["car_friction"] = mu = spec["car_mu"] if "car_mu" in spec else pick(spec["car_levels"], uniforms(problem_id, variant, name, "car", n=1)[0])
+            pairs.extend(f'<pair geom1="{g}" geom2="{name}" condim="4" friction="{mu!r} {mu!r} 0.005 0.0001 0.0001" />' for g in CAR_GEOMS)
+        blocks[name] = entry
+        return tag
+
+    xml = BLOCK.sub(edit, xml)
+    if pairs:
+        xml = xml.replace("</worldbody>", "</worldbody>\n  <contact>" + "".join("\n    " + p for p in pairs) + "\n  </contact>", 1)
+    assert blocks and (spec["scope"] == "all" or set(blocks) == set(door_objects)), (problem_id, door_objects)
+    return xml, blocks
 
 
 def make(xml, problem_id, spec, variant="", door_objects=()):
@@ -169,25 +240,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--problems", required=True, type=Path, help="a folder with manifest.jsonl (frozen 600 layout)")
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--variant", action="append", choices=sorted(VARIANTS), help="default: all")
+    parser.add_argument("--set", default="v1", choices=("v1", "v2"), help="v2: the stall-tied families, kept out of the v1 folder")
+    parser.add_argument("--variant", action="append", choices=sorted(VARIANTS) + sorted(VARIANTS_V2), help="default: all of the set")
     args = parser.parse_args()
+    table = VARIANTS_V2 if args.set == "v2" else VARIANTS
+    assert all(name in table for name in args.variant or ()), f"--variant must belong to --set {args.set}"
+    assert (args.set == "v2") == args.out.name.endswith("_v2"), "set v2 writes only to a folder ending in _v2, set v1 never"
 
     rows = [json.loads(line) for line in (args.problems / "manifest.jsonl").read_text().splitlines() if line]
     out_rows = []
-    for name in args.variant or VARIANTS:
-        spec = VARIANTS[name]
+    for name in args.variant or table:
+        spec = table[name]
         for row in rows:
             source = args.problems / row["xml_relative_path"]
             text = source.read_text()
             assert hashlib.sha256(text.encode()).hexdigest() == row["xml_sha256"], source
-            xml, blocks = make(text, row["problem_id"], spec, name, row["boundary_objects"])
+            maker = make_v2 if args.set == "v2" else make
+            xml, blocks = maker(text, row["problem_id"], spec, name, row["boundary_objects"])
             relative = Path(name) / row["xml_relative_path"]
             destination = args.out / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text(xml)
             out_rows.append(dict(index=row["index"], problem_id=row["problem_id"], variant=name, spec=spec,
                                  source_xml_sha256=row["xml_sha256"], xml_relative_path=str(relative),
-                                 xml_sha256=hashlib.sha256(xml.encode()).hexdigest(), blocks=blocks))
+                                 xml_sha256=hashlib.sha256(xml.encode()).hexdigest(), blocks=blocks,
+                                 **({"door_immovable": any(blocks[d].get("mass", 0) >= 5.0 for d in row["boundary_objects"])}
+                                    if args.set == "v2" else {})))
     manifest = args.out / "manifest.jsonl"
     existing = [json.loads(line) for line in manifest.read_text().splitlines() if line] if manifest.exists() else []
     written = {(r["variant"], r["index"]) for r in out_rows}
