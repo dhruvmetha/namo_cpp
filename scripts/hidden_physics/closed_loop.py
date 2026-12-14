@@ -24,6 +24,7 @@ Usage:
   python scripts/hidden_physics/closed_loop.py --problems <input/one_keyhole> --variants <keyhole600_variants_v2> \
       --world dm010 --world dm020 ... --nominal dm010 --tier hard ... --config <yaml> --post-restore-ids ids.json \
       --out <dir> [--order n2] [--budget 10] [--only-index 203 ...] [--shard 0 --nshards 4] [--workers 32]
+  Problems run one at a time, each in a fresh process with --workers helper processes for its simulations.
   python scripts/hidden_physics/closed_loop.py --summarize <dir> [--oracle <file: {"index|world": true/false}>]
 Writes <out>/problem_NNNN.json.
 """
@@ -36,7 +37,6 @@ import random
 import statistics
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -62,14 +62,33 @@ def still(before, after):
     return all(max(abs(a - b) for a, b in zip(before[k], after[k])) <= STILL for k in before)
 
 
-class World:
-    """Simulated pushes in the candidate worlds, cached by (world, state, push); counts what each arm asks for."""
+def pkey(push):
+    return push[0], int(push[1].edge_idx), int(push[1].depth)
 
-    def __init__(self, envs, planner, goal, xml, doors, row):
+
+def flat(state):
+    return list(state.qpos), list(state.qvel)
+
+
+def unflat(qpos, qvel):
+    import namo_rl
+    state = namo_rl.RLState()
+    state.qpos, state.qvel = qpos, qvel
+    return state
+
+
+class World:
+    """Simulated pushes in the candidate worlds, cached by (world, state, push); counts what each arm asks for.
+
+    With `procs` (a pool of processes that each hold their own copy of the candidate worlds), batches of one-push
+    simulations and the two-push checks run in parallel; the parent keeps the one-push results in its cache."""
+
+    def __init__(self, envs, planner, goal, xml, doors, row, procs=None, width=1):
         from eval_m3 import goal_open_pts
         self.envs, self.planner, self.goal, self.xml, self.doors, self.row = envs, planner, goal, xml, doors, row
         self.points = [p[:2] for p in row["target_samples"]]
         self.goal_open_pts = goal_open_pts
+        self.procs, self.width = procs, width
         self.cache, self.pools, self.computed, self.asked = {}, {}, 0, 0
 
     @staticmethod
@@ -86,28 +105,89 @@ class World:
                 region_samples=self.row["target_samples"])]
         return self.pools[k]
 
-    def push(self, world, state, push, cached=True):
+    def find(self, state, key):
+        return next(p for p in self.pool(state) if pkey(p) == key)
+
+    def run(self, world, state, push):
         from namo.planners.opening.best_first_search import make_action
-        k = (world, self.key(state), push[0], int(push[1].edge_idx), int(push[1].depth))
-        if cached:
-            self.asked += 1
-            if k in self.cache:
-                return self.cache[k]
         env = self.envs[world]
         env.set_full_state(state)
         before = poses(env)
         info = env.step(make_action(*push)).info or {}
         after = poses(env)
         failure = str(info.get("failure_reason", ""))
-        out = dict(opened=bool(self.goal_open_pts(env, self.points)), failure=failure,
-                   dead=bool(failure) or still(before, after), poses=after, state=env.get_full_state())
-        if cached:
-            self.computed += 1
-            self.cache[k] = out
-        return out
+        self.computed += 1
+        return dict(opened=bool(self.goal_open_pts(env, self.points)), failure=failure,
+                    dead=bool(failure) or still(before, after), poses=after, state=env.get_full_state())
+
+    def push(self, world, state, push):
+        self.asked += 1
+        k = (world, self.key(state), *pkey(push))
+        if k not in self.cache:
+            self.cache[k] = self.run(world, state, push)
+        return self.cache[k]
+
+    def batch(self, items):
+        """One-push outcomes for (world, state, push) items, computed in parallel where not cached."""
+        keys = [(w, self.key(st), *pkey(p)) for w, st, p in items]
+        todo = list({k: item for k, item in zip(keys, items) if k not in self.cache}.items())
+        self.asked += len(items)
+        if self.procs and len(todo) > 1:
+            results = self.procs.map(child_push, [(w, flat(st), pkey(p)) for _, (w, st, p) in todo],
+                                     chunksize=max(1, len(todo) // (4 * self.width)))
+            for (k, _), r in zip(todo, results):
+                self.computed += r.pop("computed")
+                self.cache[k] = dict(r, state=unflat(*r["state"]))
+        else:
+            for k, (w, st, p) in todo:
+                self.cache[k] = self.run(w, st, p)
+        return [self.cache[k] for k in keys]
 
     def opener(self, world, state):
         return any(self.push(world, state, p)["opened"] for p in self.pool(state))
+
+    def within_two(self, tasks):
+        """For (solved so far, [(world, state after the first push)], bound): worlds solved within two pushes,
+        stopping early once the count cannot exceed the bound (then the returned count is at most the bound)."""
+        if self.procs and len(tasks) > 1:
+            results = self.procs.map(child_within_two, [(n, [(w, flat(st)) for w, st in live], b)
+                                                        for n, live, b in tasks], chunksize=1)
+            self.computed += sum(c for _, c in results)
+            return [n for n, _ in results]
+        return [count_within_two(self, n, live, b) for n, live, b in tasks]
+
+
+def count_within_two(sim, solved, live, bound):
+    left = len(live)
+    for world, state in live:
+        if solved + left <= bound:
+            break
+        left -= 1
+        solved += sim.opener(world, state)
+    return solved
+
+
+CHILD = None
+
+
+def child_init(args):
+    global CHILD
+    CHILD = build(*args)[0]
+
+
+def child_push(task):
+    world, state, key = task
+    state = unflat(*state)
+    before = CHILD.computed
+    out = CHILD.run(world, state, CHILD.find(state, key))
+    return dict(out, state=flat(out["state"]), computed=CHILD.computed - before)
+
+
+def child_within_two(task):
+    solved, live, bound = task
+    before = CHILD.computed
+    solved = count_within_two(CHILD, solved, [(w, unflat(*st)) for w, st in live], bound)
+    return solved, CHILD.computed - before
 
 
 def plan(sim, state, belief, tabu, order):
@@ -118,24 +198,25 @@ def plan(sim, state, belief, tabu, order):
         for j, p in enumerate(pool):
             if sim.push(belief[0], state, p)["opened"]:
                 return p, None, dict(n1=1, n2=1)
-    one = {c: [sim.push(c, state, p) for p in pool] for c in belief}
+    flat_one = sim.batch([(c, state, p) for c in belief for p in pool])
+    one = {c: flat_one[i * len(pool):(i + 1) * len(pool)] for i, c in enumerate(belief)}
     n1 = [sum(one[c][j]["opened"] for c in belief) for j in range(len(pool))]
     top = max(range(len(pool)), key=lambda j: (n1[j], -j))
     if n1[top] == len(belief) or (order == "n1" and n1[top] > 0):
         return pool[top], None, dict(n1=n1[top], n2=n1[top])
     best, best_n2 = (top, n1[top]) if n1[top] > 0 else (None, 0)
-    for j in sorted(range(len(pool)), key=lambda j: (-n1[j], j)):
-        live = [c for c in belief if not one[c][j]["opened"] and not one[c][j]["dead"]]
-        solved, left = n1[j], len(live)
-        if solved + left <= best_n2:
-            continue
-        for c in live:
-            if solved + left <= best_n2:
-                break
-            left -= 1
-            solved += sim.opener(c, one[c][j]["state"])
-        if solved > best_n2:
-            best, best_n2 = j, solved
+    ranked = sorted(range(len(pool)), key=lambda j: (-n1[j], j))
+    chunk = 4 * sim.width if sim.procs else 1
+    for at in range(0, len(ranked), chunk):   # in rank order; the bound is the best so far, so the pick equals a serial pass
+        tasks, idx = [], []
+        for j in ranked[at:at + chunk]:
+            live = [(c, one[c][j]["state"]) for c in belief if not one[c][j]["opened"] and not one[c][j]["dead"]]
+            if n1[j] + len(live) > best_n2:
+                tasks.append((n1[j], live, best_n2))
+                idx.append(j)
+        for j, solved in zip(idx, sim.within_two(tasks)):
+            if solved > best_n2:
+                best, best_n2 = j, solved
         if best_n2 == len(belief):
             break
     if best is None:
@@ -154,11 +235,12 @@ def episode(sim, start, truth, belief, budget, order, identify):
             end = why
             break
         key = (push[0], int(push[1].edge_idx), int(push[1].depth))
-        real = sim.push(truth, state, push, cached=False)
+        real = sim.run(truth, state, push)
+        sim.computed -= 1   # the true world's push is the arm's executed push, not a planning simulation
         step = dict(action=list(key), belief=list(belief), opened=real["opened"], failure=real["failure"],
                     dead=real["dead"], asked=sim.asked - asked, **score)
         if identify:
-            predicted = {c: sim.push(c, state, push) for c in belief}
+            predicted = dict(zip(belief, sim.batch([(c, state, push) for c in belief])))
             keep = [c for c in belief if close(predicted[c]["poses"][push[0]], real["poses"][push[0]])
                     and close(predicted[c]["poses"]["robot"], real["poses"]["robot"])]
             if not keep:
@@ -189,20 +271,30 @@ def poses_of(sim, world, state):
     return poses(env)
 
 
-def unit(problems, row, worlds, truths, nominal, variants, config, primitives, post_restore, budget, order, destination):
+def build(problems, row, worlds, config, primitives, post_restore, variants):
     from run_one_keyhole_frozen import initialize
     from namo.strategies import PrimitiveGoalStrategy
     import eval_bestfirst as sandbox
 
-    began = time.time()
     sandbox.CFG, sandbox.DATA_DIR = config, primitives
     planner, _, _ = sandbox._make_planner("uniform", "", 3)
     planner.prim = PrimitiveGoalStrategy(data_dir=primitives, primitive_prefix="1x_car_d5_")
     envs, start = {}, None
-    for w in dict.fromkeys(worlds + truths):
+    for w in worlds:
         env, xml, goal, _, initial, task, _ = initialize(problems, row, config, post_restore, variants[w])
         envs[w], start = env, initial
-    sim = World(envs, planner, goal, xml, tuple(task["boundary_objects"]), row)
+    return World(envs, planner, goal, xml, tuple(task["boundary_objects"]), row), start
+
+
+def unit(problems, row, worlds, truths, nominal, variants, config, primitives, post_restore, budget, order, width,
+         destination):
+    began = time.time()
+    procs = None
+    if width > 1:   # fork the helpers before this process builds any environment
+        procs = multiprocessing.get_context("fork").Pool(
+            width, initializer=child_init, initargs=((problems, row, worlds, config, primitives, post_restore, variants),))
+    sim, start = build(problems, row, list(dict.fromkeys(worlds + truths)), config, primitives, post_restore, variants)
+    sim.procs, sim.width = procs, width
     out = dict(index=row["index"], problem_id=row["problem_id"], difficulty=row["difficulty"], horizon=row["horizon"],
                worlds=list(worlds), truths=list(truths), nominal=nominal, order=order, budget=budget, pool0=len(sim.pool(start)), runs={})
     for truth in truths:
@@ -212,12 +304,14 @@ def unit(problems, row, worlds, truths, nominal, variants, config, primitives, p
             run = episode(sim, start, truth, belief, budget, order, arm == "identify")
             run.update(computed=sim.computed - computed, asked=sim.asked - asked, seconds=round(time.time() - t0, 1))
             out["runs"][f"{arm}|{truth}"] = run
-    out.update(computed=sim.computed, seconds=round(time.time() - began, 1))
+    out.update(computed=sim.computed, seconds=round(time.time() - began, 1), width=width)
+    if procs:
+        procs.close()
+        procs.join()
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(".tmp")
     temporary.write_text(json.dumps(out) + "\n")
     temporary.replace(destination)
-    return row["index"], sim.computed, out["seconds"]
 
 
 def summarize(out, oracle_path):
@@ -302,18 +396,18 @@ def main():
     pending = [i for i in units if not destination(i).exists()]
     print(json.dumps(dict(event="start", units=len(units), pending=len(pending))), flush=True)
     failures = 0
-    with ProcessPoolExecutor(max_workers=max(1, min(args.workers, len(pending))),
-                             mp_context=multiprocessing.get_context("fork")) as pool:
-        futures = [pool.submit(unit, args.problems, rows[i], args.world, args.truth or args.world, args.nominal,
-                               variants[i], args.config, args.primitives, post_restore, args.budget, args.order,
-                               destination(i)) for i in pending]
-        for future in as_completed(futures):
-            try:
-                index, computed, seconds = future.result()
-                print(json.dumps(dict(event="saved", index=index, computed=computed, seconds=seconds)), flush=True)
-            except Exception as exc:
-                failures += 1
-                print(json.dumps(dict(event="failed", error=repr(exc))), flush=True)
+    for i in pending:   # each problem in a fresh process, which forks its own helpers
+        began = time.time()
+        proc = multiprocessing.get_context("fork").Process(target=unit, args=(
+            args.problems, rows[i], args.world, args.truth or args.world, args.nominal, variants[i], args.config,
+            args.primitives, post_restore, args.budget, args.order, args.workers, destination(i)))
+        proc.start()
+        proc.join()
+        if proc.exitcode == 0 and destination(i).exists():
+            print(json.dumps(dict(event="saved", index=i, seconds=round(time.time() - began, 1))), flush=True)
+        else:
+            failures += 1
+            print(json.dumps(dict(event="failed", index=i, exitcode=proc.exitcode)), flush=True)
     sys.exit(1 if failures else 0)
 
 
