@@ -3,7 +3,7 @@ type: experiment
 status: running
 created: 2026-12-14
 updated: 2026-12-14
-metric: "Frozen one-keyhole 600 in worlds whose block mass, floor friction or car friction differ from the simulator SPAR was trained in. Per problem and world: pushes needed to open the keyhole in that world. Oracle = fewest pushes by exhaustive search up to two (1, 2, or more than 2). Blind arms: re-push at the same contact after a nominal opener, SPAR closed loop with up to 10 pushes, Random with the same budget. Headline: extra pushes over the oracle and the share of problems each arm fails within 10 pushes, per tier and level, with problems whose door object is immovable reported apart."
+metric: "Frozen one-keyhole 600 in worlds whose block mass or friction (floor, car, walls, other blocks) differ from the simulator SPAR was trained in. Two metrics for every arm, per tier and level: success rate (solved within the 10-push budget) and number of pushes (solved within k pushes for k = 1-10, mean pushes with unsolved runs counted at the budget, median pushes over solved runs). Oracle = fewest pushes by exhaustive search up to two (1, 2, or more than 2). Arms: identify-then-plan; blind = re-push at the same contact, SPAR closed loop, Random. Problems whose door object is immovable reported apart (pushes spent before stopping, and whether the arm stopped)."
 tags:
   - experiment
   - hidden-physics
@@ -21,10 +21,17 @@ The question: does not knowing the blocks' physics create a real problem for SPA
 
 Written 2026-12-14, before any multi-push result existed. Known when it was written: the stall test below, and the stage-1 one-push numbers (one push only, every push of the candidate pool rerun per world).
 
-The measure is pushes needed to open the keyhole in the true world. One-push results stay as the first-push slice.
+The metrics are success rate and number of pushes [USER 2026-12-14, relayed by fauna: "success rate and #pushes becomes the metric right?"]. One-push results stay as the first-push slice.
+
+Every multi-push table reports both metrics for every arm, per tier and level:
+
+- Success rate: share of problems solved within the 10-push budget.
+- Number of pushes: solved within k pushes for k = 1 to 10 (the SPAR paper's format), mean pushes with unsolved runs counted at the budget (10), and median pushes over solved runs. The oracle's 1 / 2 / more-than-2 split sits next to it.
+- The same two numbers for identify-then-plan and the blind arms, so blind minus identify reads in both. The identify arm and the second-push arms stop at two pushes in this first cut, so their curves have k = 1 and 2 only, and success means within 2.
+- Immovable door objects stay apart: pushes spent before stopping, and whether the arm stopped at all before the budget.
 
 1. Same-contact re-push (the cheapest blind rule). On problems a heavy world left with no one-push opener, if repeating a nominal opener's contact (same object and edge, any depth) recovers at least 90% of the problems that any second push after that opener recovers, then unknown mass costs one extra push and no inference. Below 90%, the remaining problems are the cases worth studying.
-2. SPAR. SPAR has a real problem if, at a heavy-but-movable level (0.2, 0.3 or 0.5 kg) on any tier, it fails within 10 pushes on at least 10 points more problems than in the frozen scene, the two-push oracle solves those problems in that world, and a per-problem sign test on solved within 10 pushes gives p < 0.01. SPAR has no real problem if its failure share rises by under 5 points on every tier and level and its median extra pushes over the oracle rise by at most 1. Anything between is reported as partial.
+2. SPAR. UNDER REVISION (2026-12-14): this rule tests failures within 10 pushes only, and on Nov 30 SPAR recovered by push 10 in the mass worlds, so it could read "no problem" while SPAR spends several extra pushes each time. fauna has proposed to Dhruv a rule on both metrics, plus a test of his hypothesis (identify-then-plan against the same planner with its belief fixed at nominal physics). Neither the thresholds nor that arm are approved, so the multi-push results are not read against this rule until he decides. As first written: SPAR has a real problem if, at a heavy-but-movable level (0.2, 0.3 or 0.5 kg) on any tier, it fails within 10 pushes on at least 10 points more problems than in the frozen scene, the two-push oracle solves those problems in that world, and a per-problem sign test on solved within 10 pushes gives p < 0.01. SPAR has no real problem if its failure share rises by under 5 points on every tier and level and its median extra pushes over the oracle rise by at most 1. Anything between is reported as partial.
 3. Conclusions about heavy but movable blocks rest on 0.2 to 0.5 kg. The 1.0 kg level is creep-only and never decides anything alone. Immovable rests on 5.0 kg.
 4. Problems whose door object is immovable (5.0 kg) are reported apart, never pooled into the oracle or failure numbers. There the right outcome is to stop: the number reported is pushes spent before the budget runs out.
 
