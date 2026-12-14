@@ -81,7 +81,8 @@ class World:
     """Simulated pushes in the candidate worlds, cached by (world, state, push); counts what each arm asks for.
 
     With `procs` (a pool of processes that each hold their own copy of the candidate worlds), batches of one-push
-    simulations and the two-push checks run in parallel; the parent keeps the one-push results in its cache."""
+    simulations run in parallel and come back to the parent's cache. The search itself stays serial, so its
+    choices are the same as without helpers."""
 
     def __init__(self, envs, planner, goal, xml, doors, row, procs=None, width=1):
         from eval_m3 import goal_open_pts
@@ -143,28 +144,20 @@ class World:
                 self.cache[k] = self.run(w, st, p)
         return [self.cache[k] for k in keys]
 
+    def scan(self, world, state, pool):
+        """Index of the first push of `pool` that opens in `world` from `state`, or None. With helpers, pushes
+        run `width` at a time in pool order, so at most one round runs past the first opener."""
+        step = self.width if self.procs else 1
+        for at in range(0, len(pool), step):
+            outs = self.batch([(world, state, p) for p in pool[at:at + step]])
+            hit = next((at + j for j, o in enumerate(outs) if o["opened"]), None)
+            if hit is not None:
+                return hit
+        return None
+
     def opener(self, world, state):
-        return any(self.push(world, state, p)["opened"] for p in self.pool(state))
+        return self.scan(world, state, self.pool(state)) is not None
 
-    def within_two(self, tasks):
-        """For (solved so far, [(world, state after the first push)], bound): worlds solved within two pushes,
-        stopping early once the count cannot exceed the bound (then the returned count is at most the bound)."""
-        if self.procs and len(tasks) > 1:
-            results = self.procs.map(child_within_two, [(n, [(w, flat(st)) for w, st in live], b)
-                                                        for n, live, b in tasks], chunksize=1)
-            self.computed += sum(c for _, c in results)
-            return [n for n, _ in results]
-        return [count_within_two(self, n, live, b) for n, live, b in tasks]
-
-
-def count_within_two(sim, solved, live, bound):
-    left = len(live)
-    for world, state in live:
-        if solved + left <= bound:
-            break
-        left -= 1
-        solved += sim.opener(world, state)
-    return solved
 
 
 CHILD = None
@@ -183,21 +176,14 @@ def child_push(task):
     return dict(out, state=flat(out["state"]), computed=CHILD.computed - before)
 
 
-def child_within_two(task):
-    solved, live, bound = task
-    before = CHILD.computed
-    solved = count_within_two(CHILD, solved, [(w, unflat(*st)) for w, st in live], bound)
-    return solved, CHILD.computed - before
-
-
 def plan(sim, state, belief, tabu, order):
     pool = [p for p in sim.pool(state) if (p[0], int(p[1].edge_idx), int(p[1].depth)) not in tabu]
     if not pool:
         return None, "pool_empty", {}
     if len(belief) == 1:   # one world: the first opener in pool order wins outright
-        for j, p in enumerate(pool):
-            if sim.push(belief[0], state, p)["opened"]:
-                return p, None, dict(n1=1, n2=1)
+        hit = sim.scan(belief[0], state, pool)
+        if hit is not None:
+            return pool[hit], None, dict(n1=1, n2=1)
     flat_one = sim.batch([(c, state, p) for c in belief for p in pool])
     one = {c: flat_one[i * len(pool):(i + 1) * len(pool)] for i, c in enumerate(belief)}
     n1 = [sum(one[c][j]["opened"] for c in belief) for j in range(len(pool))]
@@ -205,18 +191,18 @@ def plan(sim, state, belief, tabu, order):
     if n1[top] == len(belief) or (order == "n1" and n1[top] > 0):
         return pool[top], None, dict(n1=n1[top], n2=n1[top])
     best, best_n2 = (top, n1[top]) if n1[top] > 0 else (None, 0)
-    ranked = sorted(range(len(pool)), key=lambda j: (-n1[j], j))
-    chunk = 4 * sim.width if sim.procs else 1
-    for at in range(0, len(ranked), chunk):   # in rank order; the bound is the best so far, so the pick equals a serial pass
-        tasks, idx = [], []
-        for j in ranked[at:at + chunk]:
-            live = [(c, one[c][j]["state"]) for c in belief if not one[c][j]["opened"] and not one[c][j]["dead"]]
-            if n1[j] + len(live) > best_n2:
-                tasks.append((n1[j], live, best_n2))
-                idx.append(j)
-        for j, solved in zip(idx, sim.within_two(tasks)):
-            if solved > best_n2:
-                best, best_n2 = j, solved
+    for j in sorted(range(len(pool)), key=lambda j: (-n1[j], j)):
+        live = [c for c in belief if not one[c][j]["opened"] and not one[c][j]["dead"]]
+        solved, left = n1[j], len(live)
+        if solved + left <= best_n2:
+            continue
+        for c in live:
+            if solved + left <= best_n2:
+                break
+            left -= 1
+            solved += sim.opener(c, one[c][j]["state"])
+        if solved > best_n2:
+            best, best_n2 = j, solved
         if best_n2 == len(belief):
             break
     if best is None:
