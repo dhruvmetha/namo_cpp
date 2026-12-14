@@ -21,8 +21,14 @@ block left at nominal mass, its outcomes taken from the matching dm level. robus
 twins, set against the same over the real whole-scene worlds, isolates what the other blocks' mass changes add.
 Problems whose door objects drew different masses have no twin and are skipped in both.
 
+--map2 compact.json [...] --problems <input/one_keyhole> --family dm [--whole-family wm] reads two-push problems from
+map2_compact.py output instead of flip results: "opens" becomes "good" (the first push opens or some finish after it
+opens, so solved within two pushes); the blind push is a first push, the finish is the best one in the true world.
+Ties break by frozen-good, then by the push's name (the compact file keeps no pool order).
+
 Usage:
   python scripts/hidden_physics/q3_levels.py <flip results dir> [...] [--prior dm010=25,dm020=25,...]
+  python scripts/hidden_physics/q3_levels.py --map2 <compact.json> [...] --problems <dir> --family dm [--prior ...] [--whole-family wm --manifest ...]
   python scripts/hidden_physics/q3_levels.py <dm results> --whole <wm results> --manifest <variants>/manifest.jsonl
 """
 
@@ -64,7 +70,25 @@ def loo(runs, worlds):
     return out
 
 
-def whole_vs_door(rows, whole_dir, manifest):
+def map2_rows(maps, problems, prefix):
+    """Two-push problems as flip-style rows: runs[world] = [{"opened": first push good}] in one fixed push order."""
+    manifest = [json.loads(line) for line in (problems / "manifest.jsonl").read_text().splitlines()]
+    rows = []
+    for r in manifest:
+        if r["horizon"] != 2:
+            continue
+        worlds = ["frozen"] + sorted({k.split("|")[1] for k in maps if k.startswith(f"{r['index']}|{prefix}")})
+        pushes = sorted({a for w in worlds for a in maps.get(f"{r['index']}|{w}", {}).get("good", [])}) or ["none"]
+        if any(f"{r['index']}|{w}" not in maps for w in worlds):
+            continue
+        good = {w: set(maps[f"{r['index']}|{w}"]["good"]) for w in worlds}
+        rows.append(dict(index=r["index"], difficulty=r["difficulty"],
+                         runs={w: [{"opened": a in good[w]} for a in pushes] for w in worlds}))
+    return rows
+
+
+def whole_vs_door(rows, whole, manifest):
+    """whole: problem index -> whole-scene runs (flip-style)."""
     doors, masses = {}, {}
     for line in open(manifest):
         m = json.loads(line)
@@ -75,15 +99,17 @@ def whole_vs_door(rows, whole_dir, manifest):
     out = collections.defaultdict(lambda: collections.defaultdict(list))
     skipped = collections.Counter()
     for r in rows:
-        whole = json.loads((whole_dir / f"problem_{r['index']:04d}.json").read_text())["runs"]
-        worlds = [w for w in whole if w != "frozen"]
+        if r["index"] not in whole:
+            continue
+        whole_runs = whole[r["index"]]
+        worlds = [w for w in whole_runs if w != "frozen"]
         drawn = [{masses[(r["index"], w)][o] for o in doors[r["index"]]} for w in worlds]
         if any(len(d) != 1 for d in drawn):
             skipped[r["difficulty"]] += 1
             continue
         twin = {"frozen": r["runs"]["frozen"], **{w: r["runs"][f"dm{round(d.pop() * 100):03d}"] for w, d in zip(worlds, drawn)}}
         t = out[r["difficulty"]]
-        for key, runs in (("door", twin), ("whole", whole)):
+        for key, runs in (("door", twin), ("whole", whole_runs)):
             for oracle, robust in loo(runs, worlds):
                 t[key + "_oracle"].append(oracle)
                 t[key + "_robust"].append(robust)
@@ -98,14 +124,22 @@ def whole_vs_door(rows, whole_dir, manifest):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("folders", nargs="+", type=Path)
+    parser.add_argument("folders", nargs="*", type=Path)
     parser.add_argument("--prior", default=None, help="LEVEL=WEIGHT,... for folders that hold every named level")
     parser.add_argument("--whole", type=Path, default=None, help="whole-scene mass flip results (wm00-wm09)")
     parser.add_argument("--manifest", type=Path, default=None, help="variant manifest.jsonl, for --whole")
+    parser.add_argument("--map2", type=Path, nargs="+", default=None, help="map2_compact.py outputs (two-push problems)")
+    parser.add_argument("--problems", type=Path, default=None)
+    parser.add_argument("--family", default=None, help="world prefix for --map2, e.g. dm")
+    parser.add_argument("--whole-family", default=None, help="whole-scene prefix for --map2 with --manifest, e.g. wm")
     args = parser.parse_args()
     prior = dict((k, float(v)) for k, v in (x.split("=") for x in args.prior.split(","))) if args.prior else None
-    for folder in args.folders:
-        rows = [json.loads(p.read_text()) for p in sorted(folder.glob("problem_*.json"))]
+    sources = [(f, None) for f in args.folders]
+    if args.map2:
+        maps = {k: v for c in args.map2 for k, v in json.loads(c.read_text()).items()}
+        sources.append((f"two-push problems, {args.family}", map2_rows(maps, args.problems, args.family)))
+    for folder, rows in sources:
+        rows = rows if rows is not None else [json.loads(p.read_text()) for p in sorted(folder.glob("problem_*.json"))]
         worlds = [w for w in rows[0]["runs"] if w != "frozen"]
         table = collections.defaultdict(lambda: collections.defaultdict(list))
         for r in rows:
@@ -129,7 +163,10 @@ def main():
                     o, b, m = (100 * sum(t[k]) / len(t[k]) for k in ("oracle", "blind", "nominal"))
                     print(f"  {tier:6s} {truth:6s} n={len(t['oracle']):3d}  {o:5.1f} / {b:5.1f} / {m:5.1f}   {o - b:+5.1f}  {b - m:+5.1f}")
         if args.whole:
-            whole_vs_door(rows, args.whole, args.manifest)
+            whole_vs_door(rows, {int(p.stem.split("_")[1]): json.loads(p.read_text())["runs"]
+                                 for p in args.whole.glob("problem_*.json")}, args.manifest)
+        if args.map2 and args.whole_family:
+            whole_vs_door(rows, {r["index"]: r["runs"] for r in map2_rows(maps, args.problems, args.whole_family)}, args.manifest)
         if prior and set(prior) <= set(worlds):
             rows = [r for r in rows if all(isinstance(r["runs"].get(w), list) for w in prior)]
             print(f"  truth drawn from prior {args.prior}: oracle / blind, all levels / blind, leave one out / nominal, %;"

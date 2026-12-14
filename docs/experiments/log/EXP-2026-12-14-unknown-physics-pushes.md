@@ -25,7 +25,7 @@ The question: does not knowing the blocks' physics create a real problem for SPA
 |---|---|---|---|---|
 | Q1 | Does unknown physics hurt at all? | One-push flip check on set v2: does a nominal opener still open, does any push open | None; descriptive. Rules 3 and 4 fix which levels count | Answered for one-push problems on the five door sweeps: yes, mass and floor friction hurt hard and medium problems a lot, car and wall friction less, block-block friction barely (`flip_check_v2`, namo_worker). Two-push problems open (v2 two-push map) |
 | Q2 | Is the damage in success rate or in number of pushes? | SPAR and Random closed loop on v2 against a fresh frozen baseline | Rule 2a, 2b; 2d for the friction families | Open. namo_worker, all 62 worlds |
-| Q3 | Would knowing the physics in advance have helped? | Oracle minus best blind push; best blind minus nominal | None written; reported as numbers, always with the prior the blind push hedges over | First push, door sweeps: the gap depends on what the blind push knows. Knowing the prior over the door's level: 0-5 points. Prior estimated from 9 sampled whole-scene worlds: 3-5 (wm). True level never hedged over: 6-16 pooled, up to 55 at one level. Multi-push answer comes from the closed loop |
+| Q3 | Would knowing the physics in advance have helped? | Oracle minus best blind push; best blind minus nominal | None written; reported as numbers, always with the prior the blind push hedges over | First push, door sweeps: the gap depends on what the blind push knows. One-push problems: 0-5 points if it knows the prior over the door's level, 3-5 from 9 sampled scenes (wm), 6-16 pooled for a level it never hedged over. Two-push problems roughly double: 0-14, 1-11, 2-27. Multi-push answer comes from the closed loop |
 | Q4 | Does identifying the physics from pushes cut the number of pushes? (Dhruv's hypothesis) | Closed-loop identify-then-plan against the nominal-belief planner | Rule 2c; 2d for the friction families | Open. Closed-loop pair running on Amarel, all 600 problems, five door sweeps. Two-push first cut on mass (one-push problems): identify-then-plan solves as many within two pushes as the best second push in the true world at every tier and level. One push pins the mass level in 93-100% of problems |
 | Q5 | Does a simple rule do as well? | Push again at the same contact against the best second push | Rule 1 | Mass, one-push problems: rule 1 fails on hard (same contact gets 69-80% of what any second push gets) and passes on easy and medium (94-100%). Same face, not pre-registered, gets 97-100% |
 
@@ -153,7 +153,26 @@ Yes, for one push. One-push problems, set v2 door sweeps, every first push of th
 | wall 1.5 (dw15) | 100 / 99.1 | 100 / 95.2 | 78 / 68.3 |
 | block 0.2 / 0.5 / 1.5 (db02 / db05 / db15) | 100 / 99+ | 100 / 98+ | 92-97 / 90-97 |
 
-Mass and floor friction hurt most: at 0.2 kg only 25 of 100 hard problems keep any single push that opens. Car and wall friction cost hard problems 9-26 points; block-block friction 3-8. The 5 kg door is immovable as intended (one easy problem still opens; not checked which push). Two-push problems: open, waiting for the v2 two-push map. Whole-scene worlds: wm flip check done, not read yet.
+Mass and floor friction hurt most: at 0.2 kg only 25 of 100 hard problems keep any single push that opens. Car and wall friction cost hard problems 9-26 points; block-block friction 3-8. The 5 kg door is immovable as intended (one easy problem still opens; not checked which push).
+
+Two-push problems, yes as well. namo_worker's v2 two-push map (`robust_gap_2push_v2_{a,b}.txt`, 300 two-push problems × 62 worlds + frozen, every first push, a first push counted good if it opens or some finish after it opens). Each cell: share of problems still solvable within two pushes / share of frozen-good first pushes that stay good, %. Control levels: 100 / 100, 100 / 100, 99 / 99.
+
+| Level | Easy | Medium | Hard |
+|---|---|---|---|
+| mass 0.2 / 0.3 / 0.5 kg | 96 / 63.7, 84 / 36.5, 31 / 11.5 | 77 / 37.4, 46 / 16.1, 12 / 3.4 | 36 / 17.0, 27 / 9.7, 7 / 2.3 |
+| mass 1.0 / 5.0 kg | 4 / 1.5, 0 / 0 | 1 / 0.5, 0 / 0 | 1 / 0, 0 / 0 |
+| floor 0.5 / 1.5 / 2.0 | 96 / 80.5, 100 / 75.1, 96 / 51.8 | 89 / 64.8, 89 / 55.2, 77 / 32.8 | 83 / 51.0, 56 / 35.0, 41 / 18.0 |
+| car 0.2 / 0.5 / 1.5 | 95 / 79.0, 98 / 92.0, 97 / 85.3 | 87 / 62.2, 99 / 88.7, 93 / 70.9 | 75 / 55.1, 87 / 68.1, 65 / 43.2 |
+| wall 0.2 / 0.5 / 1.5 | 95 / 80.9, 98 / 87.6, 100 / 89.7 | 97 / 69.7, 99 / 81.6, 95 / 71.3 | 82 / 52.2, 85 / 63.8, 78 / 63.5 |
+| block-block 0.2 / 0.5 / 1.5 | 100 / 98.0, 100 / 98.7, 100 / 99.0 | 97 / 93.6, 100 / 97.0, 100 / 98.4 | 93 / 87.2, 95 / 92.6, 97 / 93.0 |
+| whole-scene mass (wm) | 67.3 / 47.4 | 51.9 / 33.7 | 36.0 / 27.7 |
+| whole-scene car / wall / block-block (wc, ww, wb) | 97.3 / 89.0, 98.0 / 89.0, 100 / 99.0 | 94.9 / 81.5, 97.0 / 80.2, 99.1 / 96.6 | 83.2 / 68.0, 86.1 / 68.3, 95.8 / 92.4 |
+
+The order matches the one-push problems: mass hurts most, then floor friction, car and wall friction, and block-block friction barely. On medium, two-push plans break more often than one-push openers at the same level: at 0.2 kg, 37% of frozen-good first pushes stay good, against 50% of one-push openers. On hard the two are close (17% against 16%).
+
+Not a Q1 answer, informs Q2: some changes make problems easier. Low wall friction makes 30 / 27 / 12% of easy / medium / hard two-push problems solvable in one push (dw02); low floor friction 28 / 9 / 2% (df05); low car friction 24 / 7 / 5% (dc02).
+
+Lost one-push problems that two pushes still solve, namo_worker's map: door 0.2 kg 99%, 0.3 kg 94%, 0.5 kg 68%, 1.0 kg 23%, 5.0 kg 1%; whole-scene mass 62%; friction families 84-100%. That is the ceiling for any second-push rule (Q5).
 
 ### Q2. Is the damage in success rate or in number of pushes?
 
@@ -192,7 +211,19 @@ Per level, row C, at each true level (mass with all six levels at equal weight, 
 | dw02 / dw05 / dw15 | 0 +2 / 0 +1 / +2 -1 | +4 +3 / +5 -1 / +14 -9 | +18 0 / +8 +2 / +15 -5 |
 | db02 / db05 / db15 | +2 -1 / +1 -1 / 0 +1 | +3 -1 / +2 -1 / +1 0 | 0 +2 / +1 +2 / 0 0 |
 
-Answer for the first push, prior named: if the planner knows the distribution of the door's physics and only the draw is hidden, knowing the draw in advance adds 0-5 points (largest on hard for floor, car and wall friction). If it must estimate that distribution from 9 sampled scenes, 3-5 points for mass (wm). If the true physics is a level it never planned for, 6-16 points pooled and up to 55 at one level (easy, 1.0 kg). Best blind minus nominal, the value of hedging at all, is in the per-level table: +11 to +17 on easy and medium mass at 0.2-0.3 kg, within ±5 on hard. At the control level hedging over the other levels costs 8 points on hard (92 vs 100). Two-push problems and the multi-push answer come from the v2 two-push map and the closed loop (Q2, Q4).
+Answer for the first push, prior named: if the planner knows the distribution of the door's physics and only the draw is hidden, knowing the draw in advance adds 0-5 points (largest on hard for floor, car and wall friction). If it must estimate that distribution from 9 sampled scenes, 3-5 points for mass (wm). If the true physics is a level it never planned for, 6-16 points pooled and up to 55 at one level (easy, 1.0 kg). Best blind minus nominal, the value of hedging at all, is in the per-level table: +11 to +17 on easy and medium mass at 0.2-0.3 kg, within ±5 on hard. At the control level hedging over the other levels costs 8 points on hard (92 vs 100). The multi-push answer comes from the closed loop (Q2, Q4).
+
+Two-push problems. Same three rows from namo_worker's v2 two-push map (`scripts/hidden_physics/map2_compact.py`, then `q3_levels.py --map2`; output `q3_v2/two_push.txt`). Here the blind choice is the first push only, and a first push counts if it opens or some finish after it opens in the true world, so the finish is picked knowing the outcome. Oracle = the problem is solvable within two pushes. Ties break by push name, not pool order; on wm/wc/ww/wb this reproduces namo_worker's leave-one-out within 0.3 points. Oracle minus best blind first push, points, easy / medium / hard:
+
+| Blind first push hedges over | Mass | Floor | Car | Wall | Block-block |
+|---|---|---|---|---|---|
+| A. Every level, true weights | +2.9 / +5.0 / +6.4 | +3.2 / +5.5 / +13.5 | +0.2 / +1.5 / +8.0 | +1.2 / +5.0 / +11.0 | +0.0 / +0.2 / +1.5 |
+| B. 9 other whole-scene draws (namo_worker) | +5.9 / +8.8 / +7.7 | no whole-scene floor family | +0.6 / +2.3 / +10.7 | +1.8 / +6.8 / +11.1 | +0.1 / +0.5 / +1.8 |
+| C. Other levels, true level left out | +22.0 / +22.1 / +13.9 | +25.5 / +25.8 / +27.0 | +5.8 / +11.8 / +18.2 | +9.0 / +19.0 / +22.0 | +1.5 / +2.8 / +3.5 |
+
+Weights as in the one-push table (mass on the whole-scene draw; with all six mass levels equal, A reads +2.5 / +3.8 / +4.8 and C +17.7 / +16.2 / +10.3). On two-push problems with one door object (81 / 73 / 74), wm gives +4.3 / +9.3 / +7.0 and the door-only twins +4.3 / +8.5 / +6.6, so again the other blocks' masses add under 1 point.
+
+Two-push problems gain more from knowing the physics than one-push problems. On hard, row A rises from 1.7 to 6.4 points for mass, 5.0 to 13.5 for floor friction and 4.2 to 11.0 for wall friction. A setup push has to leave the blocks where a finish works, and that position moves with the physics more than "does it open" does. Answer for two-push problems, prior named: 0-14 points if the planner knows the distribution, 1-11 from 9 sampled scenes, 2-27 pooled for a level it never planned for.
 
 ### Q4. Does identifying the physics from pushes cut the number of pushes?
 
