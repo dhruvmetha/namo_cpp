@@ -223,10 +223,10 @@ def summarize(out, oracle_path):
     budget = rows[0]["budget"]
     print(f"{len(rows)} problems, order {rows[0]['order']}, budget {budget}. success = opened within the budget; "
           f"mean pushes counts unsolved runs at {budget}; median over solved; within k = solved within k pushes")
-    for tier in ("easy", "medium", "hard"):
+    for horizon, tier in [(h, t) for h in (1, 2) for t in ("easy", "medium", "hard")]:
         for truth in rows[0]["worlds"]:
             for arm in ("identify", "nominal"):
-                rs = [r["runs"][f"{arm}|{truth}"] for r in rows if r["difficulty"] == tier]
+                rs = [r["runs"][f"{arm}|{truth}"] for r in rows if (r["horizon"], r["difficulty"]) == (horizon, tier)]
                 if not rs:
                     continue
                 n = len(rs)
@@ -234,7 +234,7 @@ def summarize(out, oracle_path):
                 within = [sum(x["solved"] and x["pushes"] <= k for x in rs) for k in range(1, budget + 1)]
                 ends = {e: sum(x["end"] == e for x in rs) for e in ("gave_up", "budget", "pool_empty")}
                 spent = statistics.mean(x["pushes"] for x in rs)
-                line = (f"  {tier:6s} {truth} {arm:8s} n={n:3d} success {100 * len(solved) / n:5.1f}%  mean "
+                line = (f"  {horizon}push {tier:6s} {truth} {arm:8s} n={n:3d} success {100 * len(solved) / n:5.1f}%  mean "
                         f"{statistics.mean(x['pushes'] if x['solved'] else budget for x in rs):4.2f}  median "
                         f"{statistics.median(solved) if solved else float('nan'):3.1f}  spent {spent:4.2f}  gave up "
                         f"{ends['gave_up']:3d} budget {ends['budget']:3d} empty {ends['pool_empty']:3d}  within k "
@@ -243,15 +243,16 @@ def summarize(out, oracle_path):
                     pins = [x["pin"] for x in rs if x["pin"]]
                     line += f"  | pinned {len(pins)}/{n}, after push {statistics.median(pins) if pins else '-'}"
                 if oracle:
-                    gave = [r for r in rows if r["difficulty"] == tier and r["runs"][f"{arm}|{truth}"]["end"] == "gave_up"]
+                    gave = [r for r in rows if (r["horizon"], r["difficulty"]) == (horizon, tier)
+                            and r["runs"][f"{arm}|{truth}"]["end"] == "gave_up"]
                     solvable = sum(oracle.get(f"{r['index']}|{truth}", False) for r in gave)
                     line += f"  | gave up on oracle-solvable {solvable}/{len(gave)}"
                 print(line)
-    print("cost: physics steps computed per problem (all worlds and both arms, shared cache), seconds per problem")
-    for tier in ("easy", "medium", "hard"):
-        rs = [r for r in rows if r["difficulty"] == tier]
+    print("cost: simulated pushes computed per problem (all worlds and both arms, shared cache), seconds per problem")
+    for horizon, tier in [(h, t) for h in (1, 2) for t in ("easy", "medium", "hard")]:
+        rs = [r for r in rows if (r["horizon"], r["difficulty"]) == (horizon, tier)]
         if rs:
-            print(f"  {tier:6s} n={len(rs)} steps median {statistics.median(r['computed'] for r in rs):.0f} max "
+            print(f"  {horizon}push {tier:6s} n={len(rs)} pushes median {statistics.median(r['computed'] for r in rs):.0f} max "
                   f"{max(r['computed'] for r in rs)}  seconds median {statistics.median(r['seconds'] for r in rs):.0f} "
                   f"max {max(r['seconds'] for r in rs):.0f}  pool median {statistics.median(r['pool0'] for r in rs):.0f}")
 
@@ -263,7 +264,7 @@ def main():
     parser.add_argument("--world", action="append")
     parser.add_argument("--nominal")
     parser.add_argument("--tier", action="append")
-    parser.add_argument("--horizon", type=int, default=1)
+    parser.add_argument("--horizon", type=int, action="append", help="1 and/or 2 (default both: all 600 problems)")
     parser.add_argument("--config")
     parser.add_argument("--primitives", default=str(REPO / "data"))
     parser.add_argument("--post-restore-ids", type=Path)
@@ -288,7 +289,7 @@ def main():
         if entry["variant"] in args.world:
             variants.setdefault(entry["index"], {})[entry["variant"]] = dict(entry, root=str(args.variants))
     post_restore = set(json.loads(args.post_restore_ids.read_text()))
-    units = [r["index"] for r in rows if r["horizon"] == args.horizon and r["difficulty"] in args.tier
+    units = [r["index"] for r in rows if r["horizon"] in (args.horizon or (1, 2)) and r["difficulty"] in args.tier
              and (not args.only_index or r["index"] in args.only_index)]
     random.Random(20261214).shuffle(units)
     units = units[args.shard::args.nshards]
