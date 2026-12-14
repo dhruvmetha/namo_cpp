@@ -9,18 +9,102 @@ Unknown-physics study (card EXP-2026-12-14), one-push problems, first push only.
 Q3 reads oracle minus best blind (what advance knowledge buys) and best blind minus nominal (what a physics-aware but
 blind pick buys over trusting nominal physics). Same numbers as robust_gap.py, split by level instead of pooled.
 
+--prior LEVEL=WEIGHT,... adds, per tier, the same quantities with the truth drawn from that prior: the blind push
+maximizes the prior-weighted share of levels it opens (all prior levels: the best push for someone who knows the prior
+but not the level; leave one out: the truth's level dropped and the rest renormalized, as robust_gap.py does over
+whole-scene draws), and every rate is averaged over the prior. With the whole-scene mass draw
+(dm010=25,dm020=25,dm030=20,dm050=20,dm500=10) this is the door-only counterpart of robust_gap.py on wm00-wm09.
+
+--whole DIR --manifest FILE (with the door mass sweep's results as the folder) builds a door-only twin of every
+whole-scene world in DIR: the same draw of the door objects' mass, read from the variant manifest, with every other
+block left at nominal mass, its outcomes taken from the matching dm level. robust_gap.py's leave-one-out over the
+twins, set against the same over the real whole-scene worlds, isolates what the other blocks' mass changes add.
+Problems whose door objects drew different masses have no twin and are skipped in both.
+
 Usage:
-  python scripts/hidden_physics/q3_levels.py <flip results dir> [...]
+  python scripts/hidden_physics/q3_levels.py <flip results dir> [...] [--prior dm010=25,dm020=25,...]
+  python scripts/hidden_physics/q3_levels.py <dm results> --whole <wm results> --manifest <variants>/manifest.jsonl
 """
 
+import argparse
 import collections
 import json
-import sys
 from pathlib import Path
 
 
+def prior_table(rows, prior):
+    """Per tier: prior-weighted oracle, blind (all levels), blind (leave one out), nominal, in %."""
+    total = sum(prior.values())
+    weight = {w: v / total for w, v in prior.items()}
+    out = collections.defaultdict(lambda: collections.defaultdict(list))
+    for r in rows:
+        runs = r["runs"]
+        n = len(runs["frozen"])
+        nominal = [i for i in range(n) if runs["frozen"][i]["opened"]]
+        score = lambda i, levels: (sum(weight[w] * runs[w][i]["opened"] for w in levels), runs["frozen"][i]["opened"], -i)
+        bayes = max(range(n), key=lambda i: score(i, weight))
+        t = out[r["difficulty"]]
+        t["oracle"].append(sum(weight[w] * any(runs[w][i]["opened"] for i in range(n)) for w in weight))
+        t["bayes"].append(sum(weight[w] * runs[w][bayes]["opened"] for w in weight))
+        t["loo"].append(sum(weight[w] * runs[w][max(range(n), key=lambda i: score(i, [v for v in weight if v != w]))]["opened"]
+                            for w in weight))
+        t["nominal"].append(sum(weight[w] * sum(runs[w][i]["opened"] for i in nominal) / len(nominal) if nominal else 0.0
+                                for w in weight))
+    return {tier: {k: 100 * sum(v) / len(v) for k, v in t.items()} for tier, t in out.items()}
+
+
+def loo(runs, worlds):
+    """robust_gap.py's oracle and leave-one-out robust push, per world, over the given world names."""
+    n = len(runs["frozen"])
+    out = []
+    for w in worlds:
+        others = [v for v in worlds if v != w]
+        best = max(range(n), key=lambda i: (sum(runs[v][i]["opened"] for v in others), runs["frozen"][i]["opened"], -i))
+        out.append((any(r["opened"] for r in runs[w]), runs[w][best]["opened"]))
+    return out
+
+
+def whole_vs_door(rows, whole_dir, manifest):
+    doors, masses = {}, {}
+    for line in open(manifest):
+        m = json.loads(line)
+        if m["variant"] == "dm020":
+            doors[m["index"]] = sorted(m["blocks"])
+        elif m["variant"].startswith("wm"):
+            masses[(m["index"], m["variant"])] = {k: v["mass"] for k, v in m["blocks"].items()}
+    out = collections.defaultdict(lambda: collections.defaultdict(list))
+    skipped = collections.Counter()
+    for r in rows:
+        whole = json.loads((whole_dir / f"problem_{r['index']:04d}.json").read_text())["runs"]
+        worlds = [w for w in whole if w != "frozen"]
+        drawn = [{masses[(r["index"], w)][o] for o in doors[r["index"]]} for w in worlds]
+        if any(len(d) != 1 for d in drawn):
+            skipped[r["difficulty"]] += 1
+            continue
+        twin = {"frozen": r["runs"]["frozen"], **{w: r["runs"][f"dm{round(d.pop() * 100):03d}"] for w, d in zip(worlds, drawn)}}
+        t = out[r["difficulty"]]
+        for key, runs in (("door", twin), ("whole", whole)):
+            for oracle, robust in loo(runs, worlds):
+                t[key + "_oracle"].append(oracle)
+                t[key + "_robust"].append(robust)
+    print(f"  whole-scene worlds vs door-only twins (same door draw, other blocks nominal), leave one world out, %:")
+    print(f"  tier    n   whole: oracle / robust / gap   door-only: oracle / robust / gap   skipped (doors drew different masses)")
+    for tier in ("easy", "medium", "hard"):
+        t = out[tier]
+        m = {k: 100 * sum(v) / len(v) for k, v in t.items()}
+        print(f"  {tier:6s} {len(t['door_oracle']) // 10:3d}   {m['whole_oracle']:5.1f} / {m['whole_robust']:5.1f} / {m['whole_oracle'] - m['whole_robust']:+5.1f}"
+              f"        {m['door_oracle']:5.1f} / {m['door_robust']:5.1f} / {m['door_oracle'] - m['door_robust']:+5.1f}      {skipped[tier]}")
+
+
 def main():
-    for folder in map(Path, sys.argv[1:]):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("folders", nargs="+", type=Path)
+    parser.add_argument("--prior", default=None, help="LEVEL=WEIGHT,... for folders that hold every named level")
+    parser.add_argument("--whole", type=Path, default=None, help="whole-scene mass flip results (wm00-wm09)")
+    parser.add_argument("--manifest", type=Path, default=None, help="variant manifest.jsonl, for --whole")
+    args = parser.parse_args()
+    prior = dict((k, float(v)) for k, v in (x.split("=") for x in args.prior.split(","))) if args.prior else None
+    for folder in args.folders:
         rows = [json.loads(p.read_text()) for p in sorted(folder.glob("problem_*.json"))]
         worlds = [w for w in rows[0]["runs"] if w != "frozen"]
         table = collections.defaultdict(lambda: collections.defaultdict(list))
@@ -44,6 +128,15 @@ def main():
                 if t:
                     o, b, m = (100 * sum(t[k]) / len(t[k]) for k in ("oracle", "blind", "nominal"))
                     print(f"  {tier:6s} {truth:6s} n={len(t['oracle']):3d}  {o:5.1f} / {b:5.1f} / {m:5.1f}   {o - b:+5.1f}  {b - m:+5.1f}")
+        if args.whole:
+            whole_vs_door(rows, args.whole, args.manifest)
+        if prior and set(prior) <= set(worlds):
+            rows = [r for r in rows if all(isinstance(r["runs"].get(w), list) for w in prior)]
+            print(f"  truth drawn from prior {args.prior}: oracle / blind, all levels / blind, leave one out / nominal, %;"
+                  f" then oracle minus each blind")
+            for tier, t in sorted(prior_table(rows, prior).items(), key=lambda x: ("easy", "medium", "hard").index(x[0])):
+                print(f"  {tier:6s} {t['oracle']:5.1f} / {t['bayes']:5.1f} / {t['loo']:5.1f} / {t['nominal']:5.1f}"
+                      f"   {t['oracle'] - t['bayes']:+5.1f}  {t['oracle'] - t['loo']:+5.1f}")
 
 
 if __name__ == "__main__":

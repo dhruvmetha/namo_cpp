@@ -25,7 +25,7 @@ The question: does not knowing the blocks' physics create a real problem for SPA
 |---|---|---|---|---|
 | Q1 | Does unknown physics hurt at all? | One-push flip check on set v2: does a nominal opener still open, does any push open | None; descriptive. Rules 3 and 4 fix which levels count | Answered for one-push problems on the five door sweeps: yes, mass and floor friction hurt hard and medium problems a lot, car and wall friction less, block-block friction barely (`flip_check_v2`, namo_worker). Two-push problems open (v2 two-push map) |
 | Q2 | Is the damage in success rate or in number of pushes? | SPAR and Random closed loop on v2 against a fresh frozen baseline | Rule 2a, 2b; 2d for the friction families | Open. namo_worker, all 62 worlds |
-| Q3 | Would knowing the physics in advance have helped? | Oracle minus best blind push; best blind minus nominal | None written; reported as numbers | First push answered on the door sweeps (`q3_v2/summary.txt`): knowing the level would add up to 11-33 points at the heavy mass and high floor-friction levels, 8-18 on hard for car and wall friction, about 0 for block-block. Multi-push answer comes from the closed loop |
+| Q3 | Would knowing the physics in advance have helped? | Oracle minus best blind push; best blind minus nominal | None written; reported as numbers, always with the prior the blind push hedges over | First push, door sweeps: the gap depends on what the blind push knows. Knowing the prior over the door's level: 0-5 points. Prior estimated from 9 sampled whole-scene worlds: 3-5 (wm). True level never hedged over: 6-16 pooled, up to 55 at one level. Multi-push answer comes from the closed loop |
 | Q4 | Does identifying the physics from pushes cut the number of pushes? (Dhruv's hypothesis) | Closed-loop identify-then-plan against the nominal-belief planner | Rule 2c; 2d for the friction families | Open. Closed-loop pair running on Amarel, all 600 problems, five door sweeps. One push pins the mass level in 93-100% of problems (`pin_down_v2`) |
 | Q5 | Does a simple rule do as well? | Push again at the same contact against the best second push | Rule 1 | Open. v2 rerun on dm020-dm050 running (SLURM 2049093) |
 
@@ -161,7 +161,28 @@ Open. SPAR and Random closed loop on all 62 worlds (namo_worker).
 
 ### Q3. Would knowing the physics in advance have helped?
 
-For the first push, yes at the heavy mass and high friction levels. `scripts/hidden_physics/q3_levels.py` on `flip_check_v2` (`q3_v2/summary.txt`). Per problem and level: oracle = some push opens in the true level; best blind = the push that opens in the most other levels of the family, tried in the held-out one; nominal = share of frozen openers that still open. Each cell: oracle minus best blind / best blind minus nominal, points.
+For the first push the answer is a range, and the range is set by what the blind push is allowed to know. Oracle = some push of the pool opens in the true world. Best blind = one push picked before the truth is known, scored by how many candidate worlds it opens in. Nominal = a frozen-scene opener picked at random. One-push problems, first push only, `scripts/hidden_physics/q3_levels.py` and namo_worker's `robust_gap.py` on `flip_check_v2`; outputs `q3_v2/summary.txt` and `q3_v2/priors.txt`.
+
+Oracle minus best blind, points, easy / medium / hard, by the prior the blind push hedges over:
+
+| Blind push hedges over | Truth drawn from | Mass | Floor | Car | Wall | Block-block |
+|---|---|---|---|---|---|---|
+| A. Every level of the sweep, with the true weights (knows the prior, not the level) | The same prior | +0.4 / +0.4 / +1.7 | +0.0 / +1.0 / +5.0 | +0.0 / +0.2 / +4.8 | +0.0 / +0.2 / +4.2 | +0.0 / +0.0 / +0.2 |
+| B. The 9 other whole-scene draws, equal weights (namo_worker, wm00-wm09) | The whole-scene draw | +5.2 / +5.1 / +3.1 | no whole-scene floor family | wc not read yet | ww not read yet | wb not read yet |
+| C. The sweep's other levels, the true level left out | The same prior | +15.9 / +13.8 / +7.1 | +7.5 / +13.5 / +14.0 | +3.8 / +8.2 / +10.2 | +0.5 / +5.8 / +11.8 | +0.8 / +1.5 / +0.5 |
+
+Weights: mass rows A and C use the whole-scene draw, 0.1 / 0.2 / 0.3 / 0.5 / 5.0 kg at 25 / 25 / 20 / 20 / 10% (dm010, dm020, dm030, dm050, dm500; the creep-only 1.0 kg level is not in the draw). With all six levels at equal weight, mass reads +0.3 / +0.3 / +1.5 (A) and +16.3 / +12.0 / +6.0 (C, the same as namo_worker's `flip_check_v2/dm/robust_gap.txt`). Car, wall and block-block use equal weights over 0.2 / 0.5 / 1.0 / 1.5, which is also their whole-scene draw. Floor uses equal weights over 0.5 / 1.0 / 1.5 / 2.0; there is no whole-scene floor family.
+
+Why mass row B sits 3-5 points above row A. I split the wm worlds by problem (`--whole`; door-only twin = the same draw of the door object's mass with every other block left at 0.1 kg, outcomes read from the matching dm level):
+
+| Mass, easy / medium / hard | Problems | wm, real worlds | Door-only twins of the same draws | Row A on the same problems |
+|---|---|---|---|---|
+| One door object | 56 / 48 / 68 | +2.5 / +2.5 / +2.6 | +2.7 / +1.9 / +1.9 | +0.7 / +0.4 / +1.0 |
+| Two to five door objects | 44 / 52 / 32 | +8.6 / +7.5 / +4.1 | no twin: the door objects drew different masses | +0.0 / +0.4 / +3.1 |
+
+On one-door problems the other blocks' masses add at most 0.7 points (wm against twins). Picking the blind push from 9 sampled draws instead of the exact prior adds 1-2 points (twins against row A). The rest of the wm figure comes from problems with several door objects. In wm each door object draws its own mass, so a problem has up to 5^5 joint settings and 9 draws cover few of them; the dm sweep moves all door objects together. UNVERIFIED HYPOTHESIS: the independent draws, not sampling alone, carry most of that 4-8 point gap; separating the two needs per-object door sweeps, which set v2 does not have. Weighted by problem count, the two rows give back namo_worker's figure exactly (easy 0.56 × 2.5 + 0.44 × 8.6 = 5.2).
+
+Per level, row C, at each true level (mass with all six levels at equal weight, friction at equal weight). Each cell: oracle minus best blind / best blind minus nominal, points.
 
 | Level | Easy | Medium | Hard |
 |---|---|---|---|
@@ -171,7 +192,7 @@ For the first push, yes at the heavy mass and high friction levels. `scripts/hid
 | dw02 / dw05 / dw15 | 0 +2 / 0 +1 / +2 -1 | +4 +3 / +5 -1 / +14 -9 | +18 0 / +8 +2 / +15 -5 |
 | db02 / db05 / db15 | +2 -1 / +1 -1 / 0 +1 | +3 -1 / +2 -1 / +1 0 | 0 +2 / +1 +2 / 0 0 |
 
-Knowing the level in advance would add 10-33 points of first-push success at the heavy mass and high floor-friction levels on medium problems, 11-18 on hard for most friction levels, and almost nothing for block-block friction. A single blind push chosen to work across levels beats a nominal opener on easy and medium mass (+11 to +17) but not on hard problems, where it is within ±5 points of nominal. On hard at the control level the cross-level pick loses 8 points against nominal (92 vs 100): hedging costs when the physics is in fact nominal. This is the first push only; the multi-push answer comes from the closed loop (Q2, Q4).
+Answer for the first push, prior named: if the planner knows the distribution of the door's physics and only the draw is hidden, knowing the draw in advance adds 0-5 points (largest on hard for floor, car and wall friction). If it must estimate that distribution from 9 sampled scenes, 3-5 points for mass (wm). If the true physics is a level it never planned for, 6-16 points pooled and up to 55 at one level (easy, 1.0 kg). Best blind minus nominal, the value of hedging at all, is in the per-level table: +11 to +17 on easy and medium mass at 0.2-0.3 kg, within ±5 on hard. At the control level hedging over the other levels costs 8 points on hard (92 vs 100). Two-push problems and the multi-push answer come from the v2 two-push map and the closed loop (Q2, Q4).
 
 ### Q4. Does identifying the physics from pushes cut the number of pushes?
 
