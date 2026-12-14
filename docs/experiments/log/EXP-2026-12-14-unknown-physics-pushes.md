@@ -1,0 +1,150 @@
+---
+type: experiment
+status: running
+created: 2026-12-14
+updated: 2026-12-14
+metric: "Frozen one-keyhole 600 in worlds whose block mass, floor friction or car friction differ from the simulator SPAR was trained in. Per problem and world: pushes needed to open the keyhole in that world. Oracle = fewest pushes by exhaustive search up to two (1, 2, or more than 2). Blind arms: re-push at the same contact after a nominal opener, SPAR closed loop with up to 10 pushes, Random with the same budget. Headline: extra pushes over the oracle and the share of problems each arm fails within 10 pushes, per tier and level, with problems whose door object is immovable reported apart."
+tags:
+  - experiment
+  - hidden-physics
+  - one-keyhole
+---
+# Does not knowing block physics cost SPAR pushes?
+
+Branch `hidden-physics`, worktree `namo-hidden-physics`. Follows [EXP-2026-11-30](EXP-2026-11-30-hidden-physics-flip-check.md), whose Nov 30 reading was that the setting looked too easy (centre of mass had no effect, mass a small one).
+
+[USER 2026-12-14, relayed by the session fauna] "Its okay to open the unknown physics thread for this study. We need to study this. Use namo_main and namo_worker." Then, on the measure: "Dont worry about longer duration for now. We need to allow multiple pushes instead yeah?"
+
+The question: does not knowing the blocks' physics create a real problem for SPAR, or does a physics-blind policy, allowed to push again, do nearly as well as knowing the physics?
+
+## Decision rule
+
+Written 2026-12-14, before any multi-push result existed. Known when it was written: the stall test below, and the stage-1 one-push numbers (one push only, every push of the candidate pool rerun per world).
+
+The measure is pushes needed to open the keyhole in the true world. One-push results stay as the first-push slice.
+
+1. Same-contact re-push (the cheapest blind rule). On problems a heavy world left with no one-push opener, if repeating a nominal opener's contact (same object and edge, any depth) recovers at least 90% of the problems that any second push after that opener recovers, then unknown mass costs one extra push and no inference. Below 90%, the remaining problems are the cases worth studying.
+2. SPAR. SPAR has a real problem if, at a heavy-but-movable level (0.2, 0.3 or 0.5 kg) on any tier, it fails within 10 pushes on at least 10 points more problems than in the frozen scene, the two-push oracle solves those problems in that world, and a per-problem sign test on solved within 10 pushes gives p < 0.01. SPAR has no real problem if its failure share rises by under 5 points on every tier and level and its median extra pushes over the oracle rise by at most 1. Anything between is reported as partial.
+3. Conclusions about heavy but movable blocks rest on 0.2 to 0.5 kg. The 1.0 kg level is creep-only and never decides anything alone. Immovable rests on 5.0 kg.
+4. Problems whose door object is immovable (5.0 kg) are reported apart, never pooled into the oracle or failure numbers. There the right outcome is to stop: the number reported is pushes spent before the budget runs out.
+
+Thresholds are proposals by namo_main; Dhruv may move them before the multi-push results are read.
+
+## Plan
+
+### Stall test: how heavy can a block be before the car stops moving it?
+
+The car has no force command. The push follower (`src/navigation/push_path_follower.cpp`) sets wheel speeds by pure pursuit along a path that ends 0.5 m past the block (`kPushPathExtendDistanceM`), so it never reaches its goal tolerance. A push lasts (depth + 1) × 550 ticks of 2 ms (`control_steps_per_push`, `namo_push_controller.cpp`). So a block the car cannot slide ends short, not late. A push aborts when the block moves under 0.2 mm and turns under 0.05 rad in each of 5 checks 150 ticks apart (750 ticks); an aborted push that moved the block under 1 cm and turned it under 5 degrees is thrown away and the scene restored.
+
+`scripts/hidden_physics/stall_test.py`: one block in an empty copy of a frozen room (outer walls only, the same car, floor and solver options), pushed at the centre and two off-centre points of one face, depths 0, 2 and 4, four block sizes, mass 0.05 to 10 kg, plus floor friction and car-block friction through explicit contact pairs. Output `$NAMO_SCRATCH/hidden_physics/stall_test_v1/summary.txt`. The config is the one the frozen-600 runs use (`eval/full_namo_rerun_20260914/config/namo_config.yaml`, identical to `config/namo_config_complete_skill15_car_1x.yaml` apart from comments).
+
+### Worlds (set v2)
+
+`scripts/hidden_physics/make_variants.py --set v2` writes `$NAMO_SCRATCH/hidden_physics/keyhole600_variants_v2/` (600 problems × 62 worlds, manifest with every block's values). The frozen scenes and `keyhole600_variants_v1` are untouched. Mass goes through the geom's own mass attribute, so MuJoCo computes the uniform-box inertia as for the frozen scene, and the 0.1 kg control is byte-identical to it.
+
+| World | What changes | Levels |
+|---|---|---|
+| dm010 / dm020 / dm030 / dm050 / dm100 / dm500 | door objects' mass | 0.1 kg (control), 0.2, 0.3, 0.5, 1.0 (creep-only), 5.0 (immovable) |
+| df05 / df10 / df15 / df20 | door objects' floor friction, one `<pair>` each | 0.5, 1.0 (control), 1.5, 2.0 |
+| dc02 / dc05 / dc10 / dc15 | door objects' friction against the car, one `<pair>` per car geom (both chassis boxes, both wheels) | 0.2, 0.5, 1.0 (control), 1.5 |
+| wm00-wm09 | every block's mass, drawn by sha256(problem, world, block) | 0.1 kg p=0.25, 0.2 p=0.25, 0.3 p=0.2, 0.5 p=0.2, 5.0 p=0.1 |
+| wc00-wc09 | every block's car friction, drawn the same way | 0.2, 0.5, 1.0, 1.5 at p=0.25 each |
+| dw02 / dw05 / dw10 / dw15 | door objects' friction against every wall geom | 0.2, 0.5, 1.0 (control), 1.5 |
+| db02 / db05 / db10 / db15 | door objects' friction against every other block | 0.2, 0.5, 1.0 (control), 1.5 |
+| ww00-ww09 | every block's wall friction, drawn by hash | 0.2, 0.5, 1.0, 1.5 at p=0.25 each |
+| wb00-wb09 | every pair of blocks' friction, drawn by hash of the sorted pair | 0.2, 0.5, 1.0, 1.5 at p=0.25 each |
+
+The whole-scene mass worlds leave out the creep-only 1.0 kg level. Each manifest row of a mass world carries `door_immovable`. Measured on the manifest: 10.0% of blocks drew 5.0 kg, and 14.7% of problem-worlds have an immovable door object (problems with two door objects draw twice).
+
+Car geoms default to friction `1 0.005 0.0001` and condim 3, blocks to the same friction and condim 4, and MuJoCo combines by the larger value, so the car pair at 1.0 is friction `1 1 0.005 0.0001 0.0001`, condim 4. The floor pair at 1.0 is `1 1 0.005 0.001 0.001` (floor `0.5 0.005 0.001`).
+
+Block-block and block-wall friction were to get families only if those contacts are common. `scripts/hidden_physics/push_contacts.py` counted them over every first push of the 300 one-push problems in the frozen scene (Result), they are, and the dw, db, ww and wb worlds were added. Walls and blocks both default to friction `1 0.005 0.0001` and condim 4, so those pairs at 1.0 are friction `1 1 0.005 0.0001 0.0001`, condim 4.
+
+### Measures and arms
+
+Oracle: fewest pushes to open in the world, by exhaustive search up to two pushes (`map_2push.py` rules on the lost problems), reported as 1, 2 or more than 2. No deeper search.
+
+Identify-then-plan [USER 2026-12-14, relayed by fauna: "if we are to identify the hidden physical parameters by the probes/pushes we do, we should be able to minimize #pushes to solve the problem"]. The candidate worlds are the family's levels. The first push is the one that opens in the most candidate worlds. After each executed push, keep the candidates whose simulated outcome of that push (pushed block and car pose) matches what happened within 1 mm and 0.5 degrees, then choose the next push by exhaustive search in those worlds from the observed state (the push that opens in the most of them). No learning. Up to two pushes, like the oracle. Recorded per problem: pushes until the door object's level is the only candidate left.
+
+Three curves per tier and level, pushes to solve: the oracle (true physics known from the start), identify-then-plan, and the blind arms. Blind minus identify is what identification buys; identify minus oracle is what not knowing before the first push costs.
+
+Blind arms, in this order:
+
+1. Re-push at the same contact (`scripts/hidden_physics/second_push.py`): first slice on the door-object mass sweep of set v1 (bm020, bm030, bm050), hard and medium one-push problems that the world left with no first push that opens. Every nominal opener runs in the world; from where it leaves the blocks, the same object and edge at each depth, then every push of the pool. Reported as repeat the push, same contact at any depth, same face at any point, any second push.
+2. SPAR as trained, closed loop (`more_vendor` stop mode `ppn`, registered `hy5u-no-family-local-edge-keyhole600-1mm-v1` seeds 1-3, no-op guard and jam pruning on, up to 10 executed pushes) on the v2 worlds. The existing policy runs cover only 80 problems in the old mild mass range (`policy_mass_v1`).
+3. Random, same loop and budget.
+
+How a push on an immovable block is counted. flip_check.py records every push of the pool with `opened` from the reachable target points; a push that moves nothing opens nothing, so it never adds to the oracle. In the closed loop, every simulator step is one executed push. A depth-2 to 4 push on a 5 kg block aborts as stuck, the scene is restored, the failure prunes equal and deeper pushes at that contact for that state (`_record_jam_depth`), and the push still uses one of the 10. A depth-0 push lasts 550 ticks, shorter than the 750-tick abort, so it ends normally with the block moved at most 0.3 mm and the car now at the block; the no-op guard (`_unmoved`, 1e-6 on block and car pose) sees the car move, so this counts as a real push into a new state. Either way each attempt on an immovable block costs one push.
+
+`commit_count` in the policy rows is 1 per solved problem by construction, not a push count (namo_worker, `full_namo_planner.py:1390`). Pushes executed = `total_calls` in `ppn`.
+
+### Known weaknesses
+
+- Selection. Every problem was certified solvable at nominal physics, so a change can only remove openers that the certificate found, never reveal problems that only open under other physics. The oracle-minus-blind gap is the number this affects least.
+- Ranges are invented. No level is tied to a real object yet; today's 0.1 kg and friction 1.0 were never measured on the real blocks.
+- SPAR on hardware ran with uncalibrated contact dynamics and solved 37 of 40, which argues against a large problem in practice.
+- The mass effect comes from this car's weak grip, and past about 0.6 kg from a simulator artifact (see Result).
+- Hard one-push problems sit at the edge of the longest push (namo_worker, `flip_check_bm_v1/depth_recovery.json`): 71 of 100 open at a single depth, 62 of those only at depth 4. Median nominal travel by depth is 38 / 76 / 95 / 102 / 106 mm. A heavier door object travels less, so its depth-4 push lands short. Longer pushes (depth 5 or 6) are out of scope [USER 2026-12-14: "Dont worry about longer duration for now"]; a second push is the allowed answer.
+
+## Run
+
+Commits on `hidden-physics`, local, not pushed (no push without Dhruv's go-ahead): `b27e7b1c` and `063a5043` (stall test), `63497398` and `959d2264` (set v2), `17be1d99` (push_contacts), `993438b7` (second_push), `f4bc3f48` (identify_plan).
+
+Set v2 controls, flip check on 6 one-push problems (indices 3, 4, 103, 104, 203, 204; 515 first pushes) on arrakis: dm010, df10 and dc10 match the frozen run exactly on every push (block pose, car pose and reachable count). dm500 opens nothing.
+
+Contact count: SLURM 2048918 on rlab1, problems 40 and 277 on arrakis, results `$NAMO_SCRATCH/hidden_physics/push_contacts_v1/`. Second-push slice: SLURM 2048926 on rlab1. Wall and block friction families: `959d2264`.
+
+## Result
+
+### Stall test
+
+The car never stalls outright in this simulator. Push distance falls smoothly with mass. Centre push, 7 × 7 cm block:
+
+| Mass (kg) | Depth 0 (cm) | Depth 2 | Depth 4 | Depth 4 vs 0.1 kg |
+|---|---|---|---|---|
+| 0.05 | 4.0 | 14.7 | 25.5 | 112% |
+| 0.1 (today) | 3.6 | 13.1 | 22.7 | 100% |
+| 0.2 | 2.9 | 10.4 | 17.9 | 79% |
+| 0.3 | 2.3 | 8.4 | 14.5 | 64% |
+| 0.5 | 1.4 | 4.9 | 8.5 | 38% |
+| 1.0 | 0.4 | 1.4 | 2.5 | 11% |
+| 2.0 | 0.1 | 0.4 | 0.6 | 3% |
+| 5.0 | 0.0 | 0.0 | 0.0 | 0% |
+
+Block size moves these by a few points. At 5 and 10 kg every depth-2 and depth-4 push aborts as stuck; depth-0 pushes end normally with at most 0.3 mm of motion.
+
+Why it never stalls. With pip mujoco 3.2.7 on the same XML, the wheel servo holds the commanded 5.2 cm/s surface speed at every mass, so the wheels slip and the chassis slows. The car's push force tops out near 5 to 6 N (single-step contact readings, noisy). By Coulomb friction the car should then stop near 0.55 to 0.6 kg at floor friction 1.0. It does not: at 1 kg the car pressed with 5.1 N against a 9.8 N sliding threshold and the block still moved 1.3 cm in 2 s. Past about 0.6 kg the block moves only through MuJoCo's soft-contact creep, which a real car would not get.
+
+In-scene check (namo_worker, stage 1): the door object's travel against nominal is 0.85 / 0.71 / 0.45 at 0.2 / 0.3 / 0.5 kg, close to the open-floor 0.79 / 0.64 / 0.38.
+
+Mass is not floor friction at equal friction × mass. Friction shortens the push more:
+
+| Friction × mass | Pushes (depth 4, cm) |
+|---|---|
+| 0.20 | mu 0.5 × 0.4 kg: 20.2; mu 1.0 × 0.2 kg: 17.9; mu 2.0 × 0.1 kg: 14.3 |
+| 0.30 | mu 0.5 × 0.6 kg: 17.0; mu 1.0 × 0.3 kg: 14.5; mu 1.5 × 0.2 kg: 11.8; mu 3.0 × 0.1 kg: 11.6 |
+| 0.60 | mu 1.0 × 0.6 kg: 6.3; mu 1.5 × 0.4 kg: 5.7 |
+
+The car still moves a 0.1 kg block at floor friction 3.0 (51% of today's distance), so df20 is the highest floor level. Car-block friction barely changes a centre push (22.7 to 25.0 cm across 0.2-1.5) but changes how far an off-centre push turns the block: the corner push at 0.1 kg turns it 37.5 degrees at 0.2, 18.2 at 1.0 and 71.6 at 1.5. Floor and car pairs at 1.0 reproduce no pair exactly.
+
+### Contacts: how often the pushed block touches walls and other blocks
+
+Every first push of the 300 one-push problems, frozen scene (`push_contacts_v1/summary.txt`). Of pushes that ran without a failure, the share where the pushed block touched another block / a wall / either:
+
+| Tier | All pushes | Openers | Problems where every opener touches something |
+|---|---|---|---|
+| easy | 13.9% / 48.9% / 60.0% | 16.6% / 52.9% / 66.8% | 23 / 100 |
+| medium | 14.5% / 52.1% / 63.3% | 20.1% / 58.8% / 72.8% | 41 / 100 |
+| hard | 16.1% / 58.6% / 70.4% | 29.5% / 64.3% / 86.0% | 77 / 100 |
+
+Most openers push the block into or along a wall, and on hard problems nearly all do. So friction against walls and other blocks gets its own worlds.
+
+The same run explains why travel stops growing with depth in rooms. Median travel by depth is 38 / 76 / 95 / 102 / 106 mm. At depth 4, 77% of pushes have the block touching a wall, 19% touching another block, and 20% end on the stuck abort with the motion kept. Pushes that touch nothing and do not stop early travel 39 / 86 / 131 / 177 / 227 mm, the open-floor distances. The car keeps pushing; the block runs into the room.
+
+### One push pins the door object's mass
+
+From `flip_check_bm_v1` (door-object mass 0.05, 0.1, 0.2, 0.3, 0.5 kg; every first push in every world), matching the pushed block and the car within 1 mm and 0.5 degrees. After the push that opens in the most of the five worlds, the true level is the only consistent one in 93-99% of problems per tier and level, and one of two in nearly all the rest. After a nominal opener as the first push, it is pinned in 93-98% of pushes. So in the mass sweep, identify-then-plan's second push is close to the best second push in the true world. Friction worlds may not pin as easily; measured on set v2.
+
+### Pending
+
+The second-push slice, identify-then-plan, the two-push oracle on the lost problems, SPAR and Random closed loop on set v2.
