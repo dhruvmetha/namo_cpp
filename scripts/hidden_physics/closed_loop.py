@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Closed-loop identify-then-plan and the nominal-belief planner, up to 10 pushes, on one family of set v2.
+
+Unknown-physics study (card EXP-2026-12-14). The candidate worlds are one family's door-object levels (mass: dm010
+dm020 dm030 dm050 dm100 dm500). Each level in turn is the true world. Two arms run this same code and differ only
+in the belief, the worlds the planner thinks it may be in:
+- identify: starts with every level; after each executed push keeps the levels whose prediction of that push matches
+  the observed pushed block and car pose within 1 mm and 0.5 degrees (none match: keeps the closest, logged);
+- nominal: the control level only (--nominal), never updated.
+Each step starts from the true state. The pool is every push of the door objects at that state (rank_first_pushes_h2
+restricted to the boundary objects, as in flip_check.py), minus the tabu list. For a push a and believed world c, a
+solves c in one if it opens in c; it solves c within two if it opens or, from where a leaves the blocks in c, some
+push of that state's pool opens in c. A push that fails in c (failure_reason set) or moves nothing solves nothing.
+--order n2 (default) executes the push solving the most believed worlds within two, ties to most solved in one, then
+pool order. --order n1 ranks by solved in one first and looks two ahead only when no push opens in any believed world.
+Ends: opened; gave_up (no push solves any believed world within two); pool_empty; budget (10 executed pushes). A push
+that fails or moves nothing in the true world goes on a tabu list until the state changes; it still costs a push.
+A push opens at 20% of the target points (goal_open_pts), as everywhere in this study. No learning.
+
+Usage:
+  python scripts/hidden_physics/closed_loop.py --problems <input/one_keyhole> --variants <keyhole600_variants_v2> \
+      --world dm010 --world dm020 ... --nominal dm010 --tier hard ... --config <yaml> --post-restore-ids ids.json \
+      --out <dir> [--order n2] [--budget 10] [--only-index 203 ...] [--shard 0 --nshards 4] [--workers 32]
+  python scripts/hidden_physics/closed_loop.py --summarize <dir> [--oracle <file: {"index|world": true/false}>]
+Writes <out>/problem_NNNN.json.
+"""
+
+import argparse
+import json
+import math
+import multiprocessing
+import random
+import statistics
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+
+import numpy as np
+
+REPO = Path(__file__).resolve().parents[2]
+for path in (REPO / "scripts/pipeline", REPO / "scripts/sandbox", REPO / "python", REPO / "build_python",
+             REPO / "scripts/hidden_physics"):
+    sys.path.insert(0, str(path))
+
+TOL_MM, TOL_DEG, STILL = 1.0, 0.5, 1e-6
+
+
+def close(p, q, mm=TOL_MM, deg=TOL_DEG):
+    turn = abs(math.degrees(math.atan2(math.sin(p[2] - q[2]), math.cos(p[2] - q[2]))))
+    return 1000 * math.hypot(p[0] - q[0], p[1] - q[1]) <= mm and turn <= deg
+
+
+def poses(env):
+    return {k[:-5]: [float(v) for v in vals[:3]] for k, vals in env.get_observation().items() if k.endswith("_pose")}
+
+
+def still(before, after):
+    return all(max(abs(a - b) for a, b in zip(before[k], after[k])) <= STILL for k in before)
+
+
+class World:
+    """Simulated pushes in the candidate worlds, cached by (world, state, push); counts what each arm asks for."""
+
+    def __init__(self, envs, planner, goal, xml, doors, row):
+        from eval_m3 import goal_open_pts
+        self.envs, self.planner, self.goal, self.xml, self.doors, self.row = envs, planner, goal, xml, doors, row
+        self.points = [p[:2] for p in row["target_samples"]]
+        self.goal_open_pts = goal_open_pts
+        self.cache, self.pools, self.computed, self.asked = {}, {}, 0, 0
+
+    @staticmethod
+    def key(state):
+        return np.asarray(state.qpos).tobytes()
+
+    def pool(self, state):
+        from namo.planners.opening.best_first_search import rank_first_pushes_h2
+        k = self.key(state)
+        if k not in self.pools:
+            env = next(iter(self.envs.values()))   # the pool is geometry only: no physics step
+            self.pools[k] = [(o, g) for o, g, _ in rank_first_pushes_h2(
+                self.planner, env, self.goal, self.xml, state, 1, restrict_obj=self.doors, score=False,
+                region_samples=self.row["target_samples"])]
+        return self.pools[k]
+
+    def push(self, world, state, push, cached=True):
+        from namo.planners.opening.best_first_search import make_action
+        k = (world, self.key(state), push[0], int(push[1].edge_idx), int(push[1].depth))
+        if cached:
+            self.asked += 1
+            if k in self.cache:
+                return self.cache[k]
+        env = self.envs[world]
+        env.set_full_state(state)
+        before = poses(env)
+        info = env.step(make_action(*push)).info or {}
+        after = poses(env)
+        failure = str(info.get("failure_reason", ""))
+        out = dict(opened=bool(self.goal_open_pts(env, self.points)), failure=failure,
+                   dead=bool(failure) or still(before, after), poses=after, state=env.get_full_state())
+        if cached:
+            self.computed += 1
+            self.cache[k] = out
+        return out
+
+    def opener(self, world, state):
+        return any(self.push(world, state, p)["opened"] for p in self.pool(state))
+
+
+def plan(sim, state, belief, tabu, order):
+    pool = [p for p in sim.pool(state) if (p[0], int(p[1].edge_idx), int(p[1].depth)) not in tabu]
+    if not pool:
+        return None, "pool_empty", {}
+    if len(belief) == 1:   # one world: the first opener in pool order wins outright
+        for j, p in enumerate(pool):
+            if sim.push(belief[0], state, p)["opened"]:
+                return p, None, dict(n1=1, n2=1)
+    one = {c: [sim.push(c, state, p) for p in pool] for c in belief}
+    n1 = [sum(one[c][j]["opened"] for c in belief) for j in range(len(pool))]
+    top = max(range(len(pool)), key=lambda j: (n1[j], -j))
+    if n1[top] == len(belief) or (order == "n1" and n1[top] > 0):
+        return pool[top], None, dict(n1=n1[top], n2=n1[top])
+    best, best_n2 = (top, n1[top]) if n1[top] > 0 else (None, 0)
+    for j in sorted(range(len(pool)), key=lambda j: (-n1[j], j)):
+        live = [c for c in belief if not one[c][j]["opened"] and not one[c][j]["dead"]]
+        solved, left = n1[j], len(live)
+        if solved + left <= best_n2:
+            continue
+        for c in live:
+            if solved + left <= best_n2:
+                break
+            left -= 1
+            solved += sim.opener(c, one[c][j]["state"])
+        if solved > best_n2:
+            best, best_n2 = j, solved
+        if best_n2 == len(belief):
+            break
+    if best is None:
+        return None, "gave_up", {}
+    return pool[best], None, dict(n1=n1[best], n2=best_n2)
+
+
+def episode(sim, start, truth, belief, budget, order, identify):
+    state, tabu, steps, pin = start, set(), [], None
+    door0 = {d: poses_of(sim, truth, start)[d] for d in sim.doors}
+    end = "budget"
+    for t in range(1, budget + 1):
+        asked = sim.asked
+        push, why, score = plan(sim, state, belief, tabu, order)
+        if push is None:
+            end = why
+            break
+        key = (push[0], int(push[1].edge_idx), int(push[1].depth))
+        real = sim.push(truth, state, push, cached=False)
+        step = dict(action=list(key), belief=list(belief), opened=real["opened"], failure=real["failure"],
+                    dead=real["dead"], asked=sim.asked - asked, **score)
+        if identify:
+            predicted = {c: sim.push(c, state, push) for c in belief}
+            keep = [c for c in belief if close(predicted[c]["poses"][push[0]], real["poses"][push[0]])
+                    and close(predicted[c]["poses"]["robot"], real["poses"]["robot"])]
+            if not keep:
+                error = lambda c: max(1000 * math.dist(predicted[c]["poses"][n][:2], real["poses"][n][:2])
+                                      for n in (push[0], "robot"))
+                keep = [min(belief, key=error)]
+                step["belief_fallback"] = True
+            belief = keep
+            if pin is None and belief == [truth]:
+                pin = t
+        steps.append(step)
+        if still(poses_of(sim, truth, state), real["poses"]):
+            tabu.add(key)
+        else:
+            tabu = set()
+        state = real["state"]
+        if real["opened"]:
+            end = "opened"
+            break
+    final = poses_of(sim, truth, state)
+    return dict(end=end, pushes=len(steps), solved=end == "opened", belief_end=list(belief), pin=pin,
+                door_moved=any(not close(door0[d], final[d]) for d in sim.doors), steps=steps)
+
+
+def poses_of(sim, world, state):
+    env = sim.envs[world]
+    env.set_full_state(state)
+    return poses(env)
+
+
+def unit(problems, row, worlds, nominal, variants, config, primitives, post_restore, budget, order, destination):
+    from run_one_keyhole_frozen import initialize
+    from namo.strategies import PrimitiveGoalStrategy
+    import eval_bestfirst as sandbox
+
+    began = time.time()
+    sandbox.CFG, sandbox.DATA_DIR = config, primitives
+    planner, _, _ = sandbox._make_planner("uniform", "", 3)
+    planner.prim = PrimitiveGoalStrategy(data_dir=primitives, primitive_prefix="1x_car_d5_")
+    envs, start = {}, None
+    for w in worlds:
+        env, xml, goal, _, initial, task, _ = initialize(problems, row, config, post_restore, variants[w])
+        envs[w], start = env, initial
+    sim = World(envs, planner, goal, xml, tuple(task["boundary_objects"]), row)
+    out = dict(index=row["index"], problem_id=row["problem_id"], difficulty=row["difficulty"], horizon=row["horizon"],
+               worlds=list(worlds), nominal=nominal, order=order, budget=budget, pool0=len(sim.pool(start)), runs={})
+    for truth in worlds:
+        for arm in ("identify", "nominal"):
+            computed, asked, t0 = sim.computed, sim.asked, time.time()
+            belief = list(worlds) if arm == "identify" else [nominal]
+            run = episode(sim, start, truth, belief, budget, order, arm == "identify")
+            run.update(computed=sim.computed - computed, asked=sim.asked - asked, seconds=round(time.time() - t0, 1))
+            out["runs"][f"{arm}|{truth}"] = run
+    out.update(computed=sim.computed, seconds=round(time.time() - began, 1))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(".tmp")
+    temporary.write_text(json.dumps(out) + "\n")
+    temporary.replace(destination)
+    return row["index"], sim.computed, out["seconds"]
+
+
+def summarize(out, oracle_path):
+    rows = [json.loads(p.read_text()) for p in sorted(out.glob("problem_*.json"))]
+    oracle = json.loads(Path(oracle_path).read_text()) if oracle_path else None
+    budget = rows[0]["budget"]
+    print(f"{len(rows)} problems, order {rows[0]['order']}, budget {budget}. success = opened within the budget; "
+          f"mean pushes counts unsolved runs at {budget}; median over solved; within k = solved within k pushes")
+    for tier in ("easy", "medium", "hard"):
+        for truth in rows[0]["worlds"]:
+            for arm in ("identify", "nominal"):
+                rs = [r["runs"][f"{arm}|{truth}"] for r in rows if r["difficulty"] == tier]
+                if not rs:
+                    continue
+                n = len(rs)
+                solved = [x["pushes"] for x in rs if x["solved"]]
+                within = [sum(x["solved"] and x["pushes"] <= k for x in rs) for k in range(1, budget + 1)]
+                ends = {e: sum(x["end"] == e for x in rs) for e in ("gave_up", "budget", "pool_empty")}
+                spent = statistics.mean(x["pushes"] for x in rs)
+                line = (f"  {tier:6s} {truth} {arm:8s} n={n:3d} success {100 * len(solved) / n:5.1f}%  mean "
+                        f"{statistics.mean(x['pushes'] if x['solved'] else budget for x in rs):4.2f}  median "
+                        f"{statistics.median(solved) if solved else float('nan'):3.1f}  spent {spent:4.2f}  gave up "
+                        f"{ends['gave_up']:3d} budget {ends['budget']:3d} empty {ends['pool_empty']:3d}  within k "
+                        + " ".join(str(w) for w in within))
+                if arm == "identify":
+                    pins = [x["pin"] for x in rs if x["pin"]]
+                    line += f"  | pinned {len(pins)}/{n}, after push {statistics.median(pins) if pins else '-'}"
+                if oracle:
+                    gave = [r for r in rows if r["difficulty"] == tier and r["runs"][f"{arm}|{truth}"]["end"] == "gave_up"]
+                    solvable = sum(oracle.get(f"{r['index']}|{truth}", False) for r in gave)
+                    line += f"  | gave up on oracle-solvable {solvable}/{len(gave)}"
+                print(line)
+    print("cost: physics steps computed per problem (all worlds and both arms, shared cache), seconds per problem")
+    for tier in ("easy", "medium", "hard"):
+        rs = [r for r in rows if r["difficulty"] == tier]
+        if rs:
+            print(f"  {tier:6s} n={len(rs)} steps median {statistics.median(r['computed'] for r in rs):.0f} max "
+                  f"{max(r['computed'] for r in rs)}  seconds median {statistics.median(r['seconds'] for r in rs):.0f} "
+                  f"max {max(r['seconds'] for r in rs):.0f}  pool median {statistics.median(r['pool0'] for r in rs):.0f}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--problems", type=Path)
+    parser.add_argument("--variants", type=Path)
+    parser.add_argument("--world", action="append")
+    parser.add_argument("--nominal")
+    parser.add_argument("--tier", action="append")
+    parser.add_argument("--horizon", default="1push")
+    parser.add_argument("--config")
+    parser.add_argument("--primitives", default=str(REPO / "data"))
+    parser.add_argument("--post-restore-ids", type=Path)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--order", choices=("n2", "n1"), default="n2")
+    parser.add_argument("--budget", type=int, default=10)
+    parser.add_argument("--only-index", type=int, action="append")
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--nshards", type=int, default=1)
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--summarize", type=Path)
+    parser.add_argument("--oracle")
+    args = parser.parse_args()
+    if args.summarize:
+        summarize(args.summarize, args.oracle)
+        return
+    assert args.nominal in args.world
+    rows = [json.loads(line) for line in (args.problems / "manifest.jsonl").read_text().splitlines() if line]
+    variants = {}
+    for line in (args.variants / "manifest.jsonl").read_text().splitlines():
+        entry = json.loads(line)
+        if entry["variant"] in args.world:
+            variants.setdefault(entry["index"], {})[entry["variant"]] = dict(entry, root=str(args.variants))
+    post_restore = set(json.loads(args.post_restore_ids.read_text()))
+    units = [r["index"] for r in rows if r["horizon"] == args.horizon and r["difficulty"] in args.tier
+             and (not args.only_index or r["index"] in args.only_index)]
+    random.Random(20261214).shuffle(units)
+    units = units[args.shard::args.nshards]
+    destination = lambda i: args.out / f"problem_{i:04d}.json"
+    pending = [i for i in units if not destination(i).exists()]
+    print(json.dumps(dict(event="start", units=len(units), pending=len(pending))), flush=True)
+    failures = 0
+    with ProcessPoolExecutor(max_workers=max(1, min(args.workers, len(pending))),
+                             mp_context=multiprocessing.get_context("fork")) as pool:
+        futures = [pool.submit(unit, args.problems, rows[i], args.world, args.nominal, variants[i], args.config,
+                               args.primitives, post_restore, args.budget, args.order, destination(i)) for i in pending]
+        for future in as_completed(futures):
+            try:
+                index, computed, seconds = future.result()
+                print(json.dumps(dict(event="saved", index=index, computed=computed, seconds=seconds)), flush=True)
+            except Exception as exc:
+                failures += 1
+                print(json.dumps(dict(event="failed", error=repr(exc))), flush=True)
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()
