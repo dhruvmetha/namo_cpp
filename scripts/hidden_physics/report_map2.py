@@ -27,15 +27,29 @@ def mean(values):
     return sum(values) / len(values) if values else float("nan")
 
 
-def load(root):
-    """(world, index) -> {action tuple: root record}, only where every chunk of the problem is present."""
+def _read(path):
+    text = path.read_text()
+    return json.loads(text) if text.strip() else None  # a chunk caught mid-copy; its problem counts as incomplete
+
+
+def load(root, worlds=None, workers=1):
+    """(world, index) -> {action tuple: root record}, only where every chunk of the problem is present.
+
+    worlds limits the read to those world directories; workers > 1 reads files in parallel (GPFS reads one small
+    file at a time slowly, so a serial read of a whole set v2 map takes over half an hour)."""
+    dirs = [root / w for w in worlds] if worlds is not None else [root]
+    pattern = "problem_*/roots_*.json" if worlds is not None else "*/problem_*/roots_*.json"
+    paths = [p for d in dirs if d.is_dir() for p in d.glob(pattern)]
+    if workers > 1:
+        from multiprocessing import Pool
+        with Pool(workers) as pool:
+            records = list(pool.imap_unordered(_read, paths, chunksize=256))
+    else:
+        records = map(_read, paths)
     chunks = defaultdict(list)
-    for path in root.glob("*/problem_*/roots_*.json"):
-        text = path.read_text()
-        if not text.strip():  # a chunk caught mid-copy; its problem counts as incomplete
-            continue
-        r = json.loads(text)
-        chunks[(r["world"], r["index"])].append(r)
+    for r in records:
+        if r is not None:
+            chunks[(r["world"], r["index"])].append(r)
     out = {}
     for key, parts in chunks.items():
         records = [x for p in parts for x in p["roots"]]

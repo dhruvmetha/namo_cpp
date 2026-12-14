@@ -41,16 +41,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("maps", type=Path)
     parser.add_argument("problems", type=Path)
+    parser.add_argument("--families", nargs="*", help="only these families (default: every family present)")
     parser.add_argument("--extra-maps", type=Path, nargs="*", default=[])
     parser.add_argument("--lost", type=Path, nargs="*", default=[])
     parser.add_argument("--lost-maps", type=Path, nargs="*", default=[])
+    parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
 
     rows = {r["index"]: r for r in map(json.loads, (args.problems / "manifest.jsonl").read_text().splitlines())}
-    data = load(args.maps)
+    worlds = None
+    if args.families:
+        names = {p.name for root in [args.maps, *args.extra_maps] for p in root.iterdir()}
+        worlds = sorted(w for w in names if w == "frozen" or re.sub(r"\d+$", "", w) in args.families)
+    data = load(args.maps, worlds, args.workers)
     for extra in args.extra_maps:
-        data.update(load(extra))
+        data.update(load(extra, worlds, args.workers))
     families = defaultdict(list)
     for w in sorted({w for w, _ in data} - {"frozen"}):
         families[re.sub(r"\d+$", "", w)].append(w)
@@ -59,7 +65,7 @@ def main():
         idx = sorted(i for i, r in rows.items() if r["horizon"] == 2 and r["difficulty"] == tier)
         print(f"\n2-push {tier}: {len(idx)} problems in the tier")
         print(f"  {'family':8s} {'n':>4s} {'worlds':>6s} {'oracle':>7s} {'robust':>7s} {'nominal':>8s} {'random':>7s} {'one-push':>9s}  frozen good / problem")
-        for family in [f for f in DRAWS + LEVELS if f in families]:
+        for family in [f for f in DRAWS + LEVELS if f in families and (not args.families or f in args.families)]:
             ws = families[family]
             ready = [i for i in idx if all((w, i) in data for w in ws + ["frozen"])]
             if family in DRAWS:
@@ -99,7 +105,7 @@ def main():
             lost.update(json.loads(path.read_text()))
         maps1 = {}
         for root in args.lost_maps:
-            maps1.update(load(root))
+            maps1.update(load(root, workers=args.workers))
         print("\none-push problems with no one-push opener left: solved within two pushes in that world?")
         print(f"  {'world':7s} " + " ".join(f"{t + ' lost/complete/2push':>26s}" for t in TIERS))
         for w in sorted(lost):
