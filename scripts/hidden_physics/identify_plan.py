@@ -3,7 +3,7 @@
 
 Unknown-physics study. The candidate worlds are one family's levels (for example bm005, bm010, bm020, bm030, bm050,
 the door object's mass). Each level in turn is the true world. Every arm makes the same first push: the one that opens
-in the most candidate worlds (ties by pool order), read from flip_check.py's results, which hold every first push in
+in the most candidate worlds (ties: one that opens in the frozen scene, then pool order), read from flip_check.py's results, which hold every first push in
 every world. If it opens in the true world the problem takes one push. If not, from where it left the blocks in the
 true world:
 - identify: keep the candidate worlds whose outcome of that push (pushed block and car pose, from flip_check) matches the
@@ -58,7 +58,7 @@ def unit(problems, row, flip, worlds, variants, config, primitives, post_restore
     runs = flip["runs"]
     n = len(runs["frozen"])
     votes = [sum(runs[w][i]["opened"] for w in worlds) for i in range(n)]
-    first = max(range(n), key=lambda i: (votes[i], -i))
+    first = max(range(n), key=lambda i: (votes[i], runs["frozen"][i]["opened"], -i))
     key = tuple(runs["frozen"][first]["action"])
     envs = {w: initialize(problems, row, config, post_restore, variants[w]) for w in worlds}
     out = dict(index=row["index"], problem_id=row["problem_id"], difficulty=row["difficulty"], first=list(key),
