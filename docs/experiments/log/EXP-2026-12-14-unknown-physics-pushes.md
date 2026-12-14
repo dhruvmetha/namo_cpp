@@ -26,8 +26,8 @@ The question: does not knowing the blocks' physics create a real problem for SPA
 | Q1 | Does unknown physics hurt at all? | One-push flip check on set v2: does a nominal opener still open, does any push open | None; descriptive. Rules 3 and 4 fix which levels count | Answered for one-push problems on the five door sweeps: yes, mass and floor friction hurt hard and medium problems a lot, car and wall friction less, block-block friction barely (`flip_check_v2`, namo_worker). Two-push problems open (v2 two-push map) |
 | Q2 | Is the damage in success rate or in number of pushes? | SPAR and Random closed loop on v2 against a fresh frozen baseline | Rule 2a, 2b; 2d for the friction families | Open. namo_worker, all 62 worlds |
 | Q3 | Would knowing the physics in advance have helped? | Oracle minus best blind push; best blind minus nominal | None written; reported as numbers, always with the prior the blind push hedges over | First push, door sweeps: the gap depends on what the blind push knows. Knowing the prior over the door's level: 0-5 points. Prior estimated from 9 sampled whole-scene worlds: 3-5 (wm). True level never hedged over: 6-16 pooled, up to 55 at one level. Multi-push answer comes from the closed loop |
-| Q4 | Does identifying the physics from pushes cut the number of pushes? (Dhruv's hypothesis) | Closed-loop identify-then-plan against the nominal-belief planner | Rule 2c; 2d for the friction families | Open. Closed-loop pair running on Amarel, all 600 problems, five door sweeps. One push pins the mass level in 93-100% of problems (`pin_down_v2`) |
-| Q5 | Does a simple rule do as well? | Push again at the same contact against the best second push | Rule 1 | Open. v2 rerun on dm020-dm050 running (SLURM 2049093) |
+| Q4 | Does identifying the physics from pushes cut the number of pushes? (Dhruv's hypothesis) | Closed-loop identify-then-plan against the nominal-belief planner | Rule 2c; 2d for the friction families | Open. Closed-loop pair running on Amarel, all 600 problems, five door sweeps. Two-push first cut on mass (one-push problems): identify-then-plan solves as many within two pushes as the best second push in the true world at every tier and level. One push pins the mass level in 93-100% of problems |
+| Q5 | Does a simple rule do as well? | Push again at the same contact against the best second push | Rule 1 | Mass, one-push problems: rule 1 fails on hard (same contact gets 69-80% of what any second push gets) and passes on easy and medium (94-100%). Same face, not pre-registered, gets 97-100% |
 
 ## Decision rule
 
@@ -198,11 +198,38 @@ Answer for the first push, prior named: if the planner knows the distribution of
 
 Open. Closed-loop pair running on Amarel, all 600 problems, the five door sweeps (jobs 65227808-12).
 
+Two-push first cut, mass sweep, one-push problems (`scripts/hidden_physics/identify_plan.py`, `identify_dm_v2/summary.txt`, 300 of 300 problems, 40 and 277 on westeros). Every arm makes the same first push, the one that opens in the most of the six levels (ties: one that opens in the frozen scene). Identify then keeps the levels consistent with what that push did and takes the second push that opens in most of them. Best = the best second push in the true level, the ceiling for any second push after that first one. Solved within two pushes, %:
+
+| Level | Tier | First push alone | Repeat | Same contact | Identify | Best | Pinned after push 1 |
+|---|---|---|---|---|---|---|---|
+| dm020 | medium / hard | 78 / 24 | 95 / 60 | 96 / 72 | 98 / 90 | 98 / 90 | 22/22, 75/76 |
+| dm030 | medium / hard | 68 / 12 | 93 / 51 | 93 / 62 | 98 / 80 | 98 / 80 | 32/32, 86/88 |
+| dm050 | easy / medium / hard | 88 / 39 / 5 | 93 / 67 / 23 | 95 / 68 / 25 | 100 / 81 / 38 | 100 / 81 / 38 | 12/12, 61/61, 93/95 |
+| dm100 | easy / medium / hard | 60 / 11 / 4 | 60 / 14 / 5 | 64 / 15 / 7 | 70 / 25 / 7 | 70 / 25 / 7 | 40/40, 86/89, 94/96 |
+| dm500 | easy / medium / hard | 1 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 99/99, 97/100, 96/100 |
+
+dm010 and the easy rows of dm020/dm030 are at 99-100 for every arm. Identify equals best in all 18 rows: after one push the belief is down to the true level in nearly every unsolved problem, and the second push picked for it is the one the true level wants. On hard problems that is 18-29 points more than repeating the first push and 13-18 more than the same contact. This is two pushes with a fixed first push; the full budget and the nominal-belief comparison rule 2c needs come from the closed loop.
+
 Supporting count, how often one push identifies the level (`scripts/hidden_physics/pin_down.py` on `flip_check_v2`, `pin_down_v2/summary.txt`): after the push that opens in the most levels, only the true level is left in 93-100% of problems for mass, 89-99% for floor friction and 89-98% for car friction. Wall friction: 15-66%; block-block friction: 3-19%. Those two rarely pin because the first push often never presses the door object against a wall or another block, so their friction leaves no trace; in 62-89% of problems all four levels stay consistent. Where the friction leaves no trace on a push it also cannot change that push's outcome.
 
 ### Q5. Does a simple rule do as well?
 
-Open. Re-push on dm020, dm030 and dm050, all tiers, running on rlab1 (SLURM 2049093). The v1 preview is background only.
+Mass sweep, one-push problems, rule 1. `scripts/hidden_physics/second_push.py` on the problems each level leaves with no first push that opens (`flip_check_v2/dm`, namo_worker), every nominal opener first, then every second push (`second_push_dm_v2/summary.txt`; 376 problem-levels, 40 and 277 on westeros). Recovered = some second push after some nominal opener opens. Same contact = same object and edge, any depth; same face = same object and side, any contact point and depth.
+
+| Level | Tier | Lost | Repeat | Same contact | Same face | Any second push | Same contact / any |
+|---|---|---|---|---|---|---|---|
+| dm020 | medium | 22 | 21 | 21 | 21 | 21 | 100% |
+| dm020 | hard | 75 | 44 | 52 | 65 | 65 | 80% |
+| dm030 | easy | 1 | 1 | 1 | 1 | 1 | 100% |
+| dm030 | medium | 32 | 29 | 29 | 31 | 31 | 94% |
+| dm030 | hard | 84 | 45 | 52 | 71 | 71 | 73% |
+| dm050 | easy | 10 | 10 | 10 | 10 | 10 | 100% |
+| dm050 | medium | 59 | 38 | 39 | 41 | 41 | 95% |
+| dm050 | hard | 93 | 22 | 24 | 34 | 35 | 69% |
+
+Rule 1 verdict. Easy and medium pass (94-100%): there, a mass you didn't know costs one extra push at the same contact and needs no inference. Hard fails at all three levels (69-80%): 13, 19 and 11 hard problems need a different contact, and those are the cases worth studying. The v1 preview read the same (69-80% on hard).
+
+Not pre-registered, informs Q5: pushing the same face again recovers 97-100% of what any second push recovers at every level and tier (hard 65/65, 71/71, 34/35). The missing contacts are other points or edges on the same side, not a different object or side. Whether "same face, pick the point and depth" counts as a simple rule depends on how the point is picked; the closed loop's identify arm is one way to pick it. Also outside rule 1: at 0.5 kg, 58 of 93 lost hard problems stay unsolved with any two pushes that start with a nominal opener.
 
 ### Findings outside the five questions
 
