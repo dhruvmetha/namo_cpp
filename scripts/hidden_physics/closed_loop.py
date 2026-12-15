@@ -268,7 +268,11 @@ def deep_search(sim, world, state, tabu, depth, beam):
     return None
 
 
-def episode(sim, start, truth, belief, budget, order, identify, beam=0):
+def episode(sim, start, truth, belief, budget, order, identify, beam=0, replay=None):
+    """One closed-loop run. With `replay` (a recorded run of the same arm, problem and true world), the recorded
+    pushes are executed first and the recorded beliefs taken as they are, so the run makes the recorded decisions
+    up to where the recording stopped, whatever machine recorded it; planning starts there. A recorded push missing
+    from this machine's pool at that state ends the replay early (the step after it says replay_lost)."""
     state, tabu, steps, pin = start, set(), [], None
     queue, level = [], None   # deep arms: the rest of a deep plan and the level it was made in
     door0 = {d: poses_of(sim, truth, start)[d] for d in sim.doors}
@@ -276,20 +280,27 @@ def episode(sim, start, truth, belief, budget, order, identify, beam=0):
     for t in range(1, budget + 1):
         asked = sim.asked
         push, why, score = None, None, {}
-        if queue:
+        rec = replay["steps"][t - 1] if replay and t <= len(replay["steps"]) else None
+        if rec is not None:
+            push = next((p for p in sim.pool(state) if pkey(p) == tuple(rec["action"])), None)
+            score = dict(replayed=True) if push is not None else dict(replay_lost=True)
+            if push is None:
+                replay = None
+        if push is None and queue:
             key = pkey(queue[0])
             push = next((p for p in sim.pool(state) if pkey(p) == key and key not in tabu), None)
             queue = queue[1:] if push is not None else []
             if push is not None:
                 score = dict(planned=True)
         if push is None:
-            push, why, score = plan(sim, state, belief, tabu, order)
+            push, why, planned = plan(sim, state, belief, tabu, order)
+            score = dict(score, **planned)
             if push is None and why == "gave_up" and beam:
                 found = [(c, deep_search(sim, c, state, tabu, budget - len(steps), beam)) for c in belief]
                 found = [(len(p), i, c, p) for i, (c, p) in enumerate(found) if p]
                 if found:
                     _, _, level, deep = min(found)
-                    push, queue, score = deep[0], deep[1:], dict(deep=len(deep), level=level)
+                    push, queue, score = deep[0], deep[1:], dict(score, deep=len(deep), level=level)
         if push is None:
             end = why
             break
@@ -303,7 +314,13 @@ def episode(sim, start, truth, belief, budget, order, identify, beam=0):
             if not (close(guess["poses"][push[0]], real["poses"][push[0]])
                     and close(guess["poses"]["robot"], real["poses"]["robot"])):
                 queue = []
-        if identify:
+        if score.get("replayed"):
+            belief = list(replay["steps"][t]["belief"] if t < len(replay["steps"]) else replay["belief_end"])
+            if rec.get("belief_fallback"):
+                step["belief_fallback"] = True
+            if replay["pin"] is not None and replay["pin"] <= t and pin is None:
+                pin = replay["pin"]
+        elif identify:
             predicted = dict(zip(belief, sim.batch([(c, state, push) for c in belief])))
             keep = [c for c in belief if close(predicted[c]["poses"][push[0]], real["poses"][push[0]])
                     and close(predicted[c]["poses"]["robot"], real["poses"]["robot"])]
@@ -353,7 +370,7 @@ def build(problems, row, worlds, config, primitives, post_restore, variants):
 
 
 def unit(problems, row, worlds, truths, nominal, variants, config, primitives, post_restore, budget, order, width,
-         destination, arms=("identify", "nominal"), beam=0, pairs=None):
+         destination, arms=("identify", "nominal"), beam=0, pairs=None, replay_from=None):
     began = time.time()
     procs = None
     if width > 1:   # fork the helpers before this process builds any environment
@@ -363,7 +380,8 @@ def unit(problems, row, worlds, truths, nominal, variants, config, primitives, p
     sim.procs, sim.width = procs, width
     out = dict(index=row["index"], problem_id=row["problem_id"], difficulty=row["difficulty"], horizon=row["horizon"],
                worlds=list(worlds), truths=list(truths), nominal=nominal, order=order, budget=budget, pool0=len(sim.pool(start)), runs={})
-    out.update(arms=list(arms), beam=beam)
+    out.update(arms=list(arms), beam=beam, replay_from=str(replay_from) if replay_from else None)
+    recorded = json.loads((replay_from / f"problem_{row['index']:04d}.json").read_text())["runs"] if replay_from else {}
     for truth in truths:
         for arm in arms:
             if pairs is not None and truth not in pairs.get(arm, ()):
@@ -371,7 +389,8 @@ def unit(problems, row, worlds, truths, nominal, variants, config, primitives, p
             computed, asked, t0 = sim.computed, sim.asked, time.time()
             identify = arm.startswith("identify")
             belief = list(worlds) if identify else [nominal]
-            run = episode(sim, start, truth, belief, budget, order, identify, beam if arm.endswith("_deep") else 0)
+            run = episode(sim, start, truth, belief, budget, order, identify, beam if arm.endswith("_deep") else 0,
+                          recorded.get(f"{arm.removesuffix('_deep')}|{truth}"))
             run.update(computed=sim.computed - computed, asked=sim.asked - asked, seconds=round(time.time() - t0, 1))
             out["runs"][f"{arm}|{truth}"] = run
     out.update(computed=sim.computed, seconds=round(time.time() - began, 1), width=width)
@@ -448,6 +467,8 @@ def main():
                         help="arms to run (default identify and nominal)")
     parser.add_argument("--deep", type=int, default=0, help="beam width of the deep arms' search (card: 10)")
     parser.add_argument("--pairs", type=Path, help='JSON {"index": {"arm": [true worlds]}}: run only these pairs')
+    parser.add_argument("--replay-from", type=Path, help="folder of recorded runs: each run first replays the recorded "
+                        "run of its two-push arm on the same problem and true world (see episode)")
     parser.add_argument("--summarize", type=Path)
     parser.add_argument("--oracle")
     args = parser.parse_args()
@@ -480,7 +501,7 @@ def main():
         proc = multiprocessing.get_context("fork").Process(target=unit, args=(
             args.problems, rows[i], args.world, args.truth or args.world, args.nominal, variants[i], args.config,
             args.primitives, post_restore, args.budget, args.order, args.workers, destination(i), arms, args.deep,
-            pairs[str(i)] if pairs is not None else None))
+            pairs[str(i)] if pairs is not None else None, args.replay_from))
         proc.start()
         proc.join()
         if proc.exitcode == 0 and destination(i).exists():
