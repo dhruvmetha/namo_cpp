@@ -39,6 +39,7 @@ import json
 import math
 import multiprocessing
 import random
+import socket
 import statistics
 import sys
 import time
@@ -380,7 +381,7 @@ def unit(problems, row, worlds, truths, nominal, variants, config, primitives, p
     sim.procs, sim.width = procs, width
     out = dict(index=row["index"], problem_id=row["problem_id"], difficulty=row["difficulty"], horizon=row["horizon"],
                worlds=list(worlds), truths=list(truths), nominal=nominal, order=order, budget=budget, pool0=len(sim.pool(start)), runs={})
-    out.update(arms=list(arms), beam=beam, replay_from=str(replay_from) if replay_from else None)
+    out.update(arms=list(arms), beam=beam, replay_from=str(replay_from) if replay_from else None, host=socket.gethostname())
     recorded = json.loads((replay_from / f"problem_{row['index']:04d}.json").read_text())["runs"] if replay_from else {}
     for truth in truths:
         for arm in arms:

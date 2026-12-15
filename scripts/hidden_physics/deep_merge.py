@@ -63,7 +63,7 @@ def merge(old, deep, out, identify, nominal):
 
 def check(old, deep):
     old, deep = load(old), load(deep)
-    same = differ = prefix = drift = lost = flipped = 0
+    same = differ = prefix = drift = lost = flipped = replanned = 0
     for i, d in deep.items():
         for key, run in d["runs"].items():
             arm, w = key.split("|")
@@ -71,11 +71,15 @@ def check(old, deep):
             mine, theirs = [s["action"] for s in run["steps"]], [s["action"] for s in base["steps"]]
             if base["end"] == "gave_up":
                 n = len(theirs)
-                if mine[:n] == theirs and (len(mine) == n or "deep" in run["steps"][n]):
-                    prefix += 1
-                else:
+                if mine[:n] != theirs:
                     drift += 1
                     print(f"prefix differs: problem {i} {key}: two-push {theirs} -> deep {mine[:n + 1]}")
+                elif len(mine) > n and "deep" not in run["steps"][n]:
+                    prefix += 1
+                    replanned += 1
+                    print(f"two-push rule found a plan at the recorded give-up: problem {i} {key}: {mine[n]}")
+                else:
+                    prefix += 1
                 lost += any(s.get("replay_lost") for s in run["steps"])
                 flipped += sum(s["opened"] != b["opened"] for s, b in zip(run["steps"], base["steps"]) if s.get("replayed"))
             elif mine == theirs and run["end"] == base["end"]:
@@ -84,7 +88,8 @@ def check(old, deep):
                 differ += 1
                 print(f"differs: problem {i} {key}: {base['end']} {base['pushes']} -> {run['end']} {run['pushes']}")
     print(f"two-push arm gave up: {prefix} deep runs start with its pushes, {drift} do not; replay lost a recorded "
-          f"push in {lost}; {flipped} replayed pushes opened on this machine but not in the recording, or the reverse")
+          f"push in {lost}; {flipped} replayed pushes opened on this machine but not in the recording, or the reverse; "
+          f"in {replanned} the two-push rule found a plan at the recorded give-up, so no deep search ran there")
     print(f"two-push arm did not give up: {same} reproduce it, {differ} differ")
 
 
