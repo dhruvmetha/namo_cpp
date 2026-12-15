@@ -476,7 +476,24 @@ def collect_episode(env, s0, *, hmax, iterations, action_source, verifier, dedup
 # ------------------------------------------------------------------------------------------------
 # Deploy: MORE's System 1+2 (more_main.py) in two stopping modes
 # ------------------------------------------------------------------------------------------------
-STOP_MODES = ("protocol", "native", "ppn")
+STOP_MODES = ("protocol", "native", "ppn", "ppn_retry_contact", "ppn_retry_side")
+
+
+def edge_side(edge: int) -> str:
+    """The side of the block an edge index sits on, as scripts/hidden_physics/second_push.py:face(): 15 edge
+    points per side, interleaved, top/bottom below index 30 and right/left from 30 on."""
+    return ("top", "bottom")[edge % 2] if edge < 30 else ("right", "left")[edge % 2]
+
+
+def _retry_set(moves, anchor, stop_mode):
+    """The pushes the retry rule allows after `anchor` (hidden-physics card EXP-2026-12-14, run 3): the same
+    object and edge at any depth (ppn_retry_contact), or the same object and side at any edge and depth
+    (ppn_retry_side). Empty means the caller falls back to the whole list."""
+    if anchor is None:
+        return []
+    if stop_mode == "ppn_retry_contact":
+        return [m for m in moves if m.obj == anchor.obj and m.edge == anchor.edge]
+    return [m for m in moves if m.obj == anchor.obj and edge_side(m.edge) == edge_side(anchor.edge)]
 
 
 def _unexpanded_left(root) -> bool:
@@ -522,6 +539,13 @@ def solve_scene_more(planner, env, goal, xml, s0, hmax, sim_budget, prior, agg, 
       from the same state; ppn_main.py has no such guard, and without it a push that leaves the state
       unchanged is re-picked until the pushes run out. A deeper push on a jammed edge is skipped
       without a call (prune_jam_depth) and does not use up a push.
+    stop_mode="ppn_retry_contact" / "ppn_retry_side": the ppn loop with the retry rule (hidden-physics card
+      EXP-2026-12-14, run 3). The first push is the network's top push. Every later decision takes the top
+      push among those on the same object and edge (contact) or the same object and side (edge_side) as the
+      last push that used up a push, whether it moved anything or not. If none is left at the live state
+      (none in its pool, or the guard and jam pruning removed them), it takes the top push overall, which
+      then sets the contact or side once it uses up a push. A push skipped by jam pruning uses no push and
+      changes nothing. Guard, pruning and counting are ppn's.
 
     Returns (solved, sims, plan_len|None, boards, end).
     """
@@ -561,7 +585,7 @@ def solve_scene_more(planner, env, goal, xml, s0, hmax, sim_budget, prior, agg, 
                 if done >= max_iters:
                     end = "iter_cap"
                     break
-        elif stop_mode == "ppn":
+        elif stop_mode.startswith("ppn"):
             state, executed, step, root_state = s0, [], 0, None
             end = "horizon"
             while step < hmax:
@@ -573,6 +597,8 @@ def solve_scene_more(planner, env, goal, xml, s0, hmax, sim_budget, prior, agg, 
                 if not moves:
                     end = "exhausted"
                     break
+                if stop_mode != "ppn":                  # the retry rule; plain ppn never enters here
+                    moves = _retry_set(moves, executed[-1] if executed else None, stop_mode) or moves
                 best = max(moves, key=lambda m: m.q_value)  # the first maximum, as np.argmax
                 calls0 = ctx.calls
                 child = root_state.move(best)

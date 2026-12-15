@@ -21,6 +21,7 @@ Usage: python scripts/hidden_physics/report_policy.py <results> [<results> ...] 
 
 import argparse
 import json
+import re
 import statistics
 from collections import defaultdict
 from multiprocessing import Pool
@@ -32,7 +33,9 @@ TIERS = ("easy", "medium", "hard")
 
 
 def family(arm):
-    return "SPAR" if arm.startswith("nfle") else "Random" if arm.startswith("random") else arm
+    """SPAR (nfle_*), Random (random_*), or the arm's name without its _s<seed> suffix (spar_search_nominal_s2 pools
+    as spar_search_nominal)."""
+    return "SPAR" if arm.startswith("nfle") else "Random" if arm.startswith("random") else re.sub(r"_s\d+$", "", arm)
 
 
 def summarize(runs):
