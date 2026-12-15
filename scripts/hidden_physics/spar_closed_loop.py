@@ -228,7 +228,7 @@ def run_unit(problems, row, family, arm_spec, variants, config, primitives, post
         path.parent.mkdir(parents=True, exist_ok=True)
         record = dict(index=row["index"], problem_id=row["problem_id"], horizon=row["horizon"],
                       difficulty=row["difficulty"], template=row["template"], arm=arm_name(arm, arm_spec["seed"]),
-                      variant=truth, family=family, candidates=levels, control=control, solved=run["solved"],
+                      variant=truth, family=family, candidates=levels, control=control,
                       total_calls=run["pushes"], budget=budget, checkpoint=arm_spec["checkpoint"],
                       seed_base=arm_spec["seed_base"], search=SEARCH, unit_seconds=seconds,
                       unit_build_seconds=round(built, 1), unit_search_calls=unit.search_calls,
