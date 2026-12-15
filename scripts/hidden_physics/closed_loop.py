@@ -17,6 +17,11 @@ Ends: opened; gave_up (no push solves any believed world within two); pool_empty
 that fails or moves nothing in the true world goes on a tabu list until the state changes; it still costs a push.
 A push opens at 20% of the target points (goal_open_pts), as everywhere in this study. No learning.
 
+Deep arms (card EXP-2026-12-14, follow-up run 1): --arm identify_deep / nominal_deep with --deep 10. Each is its
+two-push arm except where that arm gives up: it then runs deep_search, a beam search (width --deep) of up to the
+pushes the budget has left, in each believed level, executes the shortest plan found while each push lands where
+that level predicted, and plans again on a mismatch. --pairs limits a run to given (problem, arm, true world) pairs.
+
 --truth runs other true worlds against the same candidates, e.g. the whole-scene worlds wm00-wm09 against the door-mass
 levels: there the truth is outside the candidate set, so identification can only find the closest level.
 
@@ -118,8 +123,10 @@ class World:
         after = poses(env)
         failure = str(info.get("failure_reason", ""))
         self.computed += 1
-        return dict(opened=bool(self.goal_open_pts(env, self.points)), failure=failure,
-                    dead=bool(failure) or still(before, after), poses=after, state=env.get_full_state())
+        # reach = target points the robot reaches; opened is eval_m3.goal_open_pts on the same count (20%, at least 1)
+        reach = env.count_reachable_points(self.points)[0] if self.points else 0
+        return dict(opened=bool(self.points) and reach >= max(1, math.ceil(0.2 * len(self.points))), reach=int(reach),
+                    failure=failure, dead=bool(failure) or still(before, after), poses=after, state=env.get_full_state())
 
     def push(self, world, state, push):
         self.asked += 1
@@ -210,13 +217,79 @@ def plan(sim, state, belief, tabu, order):
     return pool[best], None, dict(n1=n1[best], n2=best_n2)
 
 
-def episode(sim, start, truth, belief, budget, order, identify):
+def deep_search(sim, world, state, tabu, depth, beam):
+    """Shortest plan of 3 to `depth` pushes that opens in `world` from `state`, or None (card EXP-2026-12-14, run 1).
+
+    Layers 1 and 2 are complete (the two-push check has already simulated them, so they come from the cache). From
+    layer 2 on, a beam of `beam` states, ranked by target points reached, then by door-object travel from `state`,
+    then by generation order, is expanded with every push of its pool. Children that fail, or leave every door object
+    within tolerance of their parent, are dropped, and so are states within tolerance of one already kept."""
+    if depth < 3:
+        return None
+    root = poses_of(sim, world, state)
+    doors = lambda ps: {d: ps[d] for d in sim.doors}
+    moved = lambda ps, parent: any(not close(ps[d], parent[d]) for d in sim.doors)
+    travel = lambda ps: sum(math.dist(ps[d][:2], root[d][:2]) for d in sim.doors)
+
+    def children(frontier):   # frontier: [(plan, state, door poses)] -> one-push children, in generation order
+        items, owners = [], []
+        for plan_, st, ps in frontier:
+            pool = sim.pool(st)
+            if not plan_:
+                pool = [p for p in pool if pkey(p) not in tabu]
+            items += [(world, st, p) for p in pool]
+            owners += [(plan_ + [p], ps) for p in pool]
+        outs = sim.batch(items)
+        return [(plan_, out) for (plan_, parent), out in zip(owners, outs)
+                if not out["dead"] and moved(out["poses"], parent)]
+
+    def keep(kids):
+        ranked = sorted(range(len(kids)), key=lambda i: (-kids[i][1]["reach"], -travel(kids[i][1]["poses"]), i))
+        kept = []
+        for i in ranked:
+            plan_, out = kids[i]
+            ps = doors(out["poses"])
+            if all(moved(ps, k[2]) for k in kept):
+                kept.append((plan_, out["state"], ps))
+            if len(kept) == beam:
+                break
+        return kept
+
+    first = children([([], state, doors(root))])
+    layer = children([(plan_, out["state"], doors(out["poses"])) for plan_, out in first])
+    for _ in range(3, depth + 1):
+        frontier = keep(layer)
+        if not frontier:
+            return None
+        layer = children(frontier)
+        hit = next((plan_ for plan_, out in layer if out["opened"]), None)
+        if hit is not None:
+            return hit
+    return None
+
+
+def episode(sim, start, truth, belief, budget, order, identify, beam=0):
     state, tabu, steps, pin = start, set(), [], None
+    queue, level = [], None   # deep arms: the rest of a deep plan and the level it was made in
     door0 = {d: poses_of(sim, truth, start)[d] for d in sim.doors}
     end = "budget"
     for t in range(1, budget + 1):
         asked = sim.asked
-        push, why, score = plan(sim, state, belief, tabu, order)
+        push, why, score = None, None, {}
+        if queue:
+            key = pkey(queue[0])
+            push = next((p for p in sim.pool(state) if pkey(p) == key and key not in tabu), None)
+            queue = queue[1:] if push is not None else []
+            if push is not None:
+                score = dict(planned=True)
+        if push is None:
+            push, why, score = plan(sim, state, belief, tabu, order)
+            if push is None and why == "gave_up" and beam:
+                found = [(c, deep_search(sim, c, state, tabu, budget - len(steps), beam)) for c in belief]
+                found = [(len(p), i, c, p) for i, (c, p) in enumerate(found) if p]
+                if found:
+                    _, _, level, deep = min(found)
+                    push, queue, score = deep[0], deep[1:], dict(deep=len(deep), level=level)
         if push is None:
             end = why
             break
@@ -225,6 +298,11 @@ def episode(sim, start, truth, belief, budget, order, identify):
         sim.computed -= 1   # the true world's push is the arm's executed push, not a planning simulation
         step = dict(action=list(key), belief=list(belief), opened=real["opened"], failure=real["failure"],
                     dead=real["dead"], asked=sim.asked - asked, **score)
+        if queue:   # keep the deep plan only while its level predicts what happened
+            guess = sim.push(level, state, push)
+            if not (close(guess["poses"][push[0]], real["poses"][push[0]])
+                    and close(guess["poses"]["robot"], real["poses"]["robot"])):
+                queue = []
         if identify:
             predicted = dict(zip(belief, sim.batch([(c, state, push) for c in belief])))
             keep = [c for c in belief if close(predicted[c]["poses"][push[0]], real["poses"][push[0]])
@@ -237,6 +315,8 @@ def episode(sim, start, truth, belief, budget, order, identify):
             belief = keep
             if pin is None and belief == [truth]:
                 pin = t
+            if level not in belief:
+                queue = []
         steps.append(step)
         if still(poses_of(sim, truth, state), real["poses"]):
             tabu.add(key)
@@ -273,7 +353,7 @@ def build(problems, row, worlds, config, primitives, post_restore, variants):
 
 
 def unit(problems, row, worlds, truths, nominal, variants, config, primitives, post_restore, budget, order, width,
-         destination):
+         destination, arms=("identify", "nominal"), beam=0, pairs=None):
     began = time.time()
     procs = None
     if width > 1:   # fork the helpers before this process builds any environment
@@ -283,11 +363,15 @@ def unit(problems, row, worlds, truths, nominal, variants, config, primitives, p
     sim.procs, sim.width = procs, width
     out = dict(index=row["index"], problem_id=row["problem_id"], difficulty=row["difficulty"], horizon=row["horizon"],
                worlds=list(worlds), truths=list(truths), nominal=nominal, order=order, budget=budget, pool0=len(sim.pool(start)), runs={})
+    out.update(arms=list(arms), beam=beam)
     for truth in truths:
-        for arm in ("identify", "nominal"):
+        for arm in arms:
+            if pairs is not None and truth not in pairs.get(arm, ()):
+                continue
             computed, asked, t0 = sim.computed, sim.asked, time.time()
-            belief = list(worlds) if arm == "identify" else [nominal]
-            run = episode(sim, start, truth, belief, budget, order, arm == "identify")
+            identify = arm.startswith("identify")
+            belief = list(worlds) if identify else [nominal]
+            run = episode(sim, start, truth, belief, budget, order, identify, beam if arm.endswith("_deep") else 0)
             run.update(computed=sim.computed - computed, asked=sim.asked - asked, seconds=round(time.time() - t0, 1))
             out["runs"][f"{arm}|{truth}"] = run
     out.update(computed=sim.computed, seconds=round(time.time() - began, 1), width=width)
@@ -360,6 +444,10 @@ def main():
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--nshards", type=int, default=1)
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--arm", action="append", choices=("identify", "nominal", "identify_deep", "nominal_deep"),
+                        help="arms to run (default identify and nominal)")
+    parser.add_argument("--deep", type=int, default=0, help="beam width of the deep arms' search (card: 10)")
+    parser.add_argument("--pairs", type=Path, help='JSON {"index": {"arm": [true worlds]}}: run only these pairs')
     parser.add_argument("--summarize", type=Path)
     parser.add_argument("--oracle")
     args = parser.parse_args()
@@ -377,6 +465,11 @@ def main():
     units = [r["index"] for r in rows if r["horizon"] in (args.horizon or (1, 2)) and r["difficulty"] in args.tier
              and (not args.only_index or r["index"] in args.only_index)]
     random.Random(20261214).shuffle(units)
+    pairs = json.loads(args.pairs.read_text()) if args.pairs else None
+    if pairs is not None:
+        units = [i for i in units if str(i) in pairs]
+    arms = tuple(args.arm or ("identify", "nominal"))
+    assert not any(a.endswith("_deep") for a in arms) or args.deep > 0, "deep arms need --deep"
     units = units[args.shard::args.nshards]
     destination = lambda i: args.out / f"problem_{i:04d}.json"
     pending = [i for i in units if not destination(i).exists()]
@@ -386,7 +479,8 @@ def main():
         began = time.time()
         proc = multiprocessing.get_context("fork").Process(target=unit, args=(
             args.problems, rows[i], args.world, args.truth or args.world, args.nominal, variants[i], args.config,
-            args.primitives, post_restore, args.budget, args.order, args.workers, destination(i)))
+            args.primitives, post_restore, args.budget, args.order, args.workers, destination(i), arms, args.deep,
+            pairs[str(i)] if pairs is not None else None))
         proc.start()
         proc.join()
         if proc.exitcode == 0 and destination(i).exists():
