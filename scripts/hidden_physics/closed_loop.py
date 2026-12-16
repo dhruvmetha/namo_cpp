@@ -38,6 +38,7 @@ import argparse
 import json
 import math
 import multiprocessing
+import os
 import random
 import socket
 import statistics
@@ -470,6 +471,8 @@ def main():
     parser.add_argument("--pairs", type=Path, help='JSON {"index": {"arm": [true worlds]}}: run only these pairs')
     parser.add_argument("--replay-from", type=Path, help="folder of recorded runs: each run first replays the recorded "
                         "run of its two-push arm on the same problem and true world (see episode)")
+    parser.add_argument("--claim", action="store_true", help="share one unit list among several processes: each "
+                        "problem is claimed by creating problem_NNNN.claim in --out, and skipped if claimed or saved")
     parser.add_argument("--summarize", type=Path)
     parser.add_argument("--oracle")
     args = parser.parse_args()
@@ -497,7 +500,16 @@ def main():
     pending = [i for i in units if not destination(i).exists()]
     print(json.dumps(dict(event="start", units=len(units), pending=len(pending))), flush=True)
     failures = 0
+    if args.claim:
+        args.out.mkdir(parents=True, exist_ok=True)
     for i in pending:   # each problem in a fresh process, which forks its own helpers
+        if args.claim:
+            if destination(i).exists():
+                continue
+            try:
+                os.close(os.open(args.out / f"problem_{i:04d}.claim", os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            except FileExistsError:
+                continue
         began = time.time()
         proc = multiprocessing.get_context("fork").Process(target=unit, args=(
             args.problems, rows[i], args.world, args.truth or args.world, args.nominal, variants[i], args.config,
