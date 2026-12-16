@@ -260,12 +260,15 @@ def main():
     parser.add_argument("--nshards", type=int, default=1)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--shuffle-seed", type=int, default=20261215)
+    parser.add_argument("--seed", type=int, action="append", help="only these arm seeds")
+    parser.add_argument("--list-pending", action="store_true", help="print the pending units (index family seed), "
+                        "in run order, and exit")
     args = parser.parse_args()
 
     os.environ["NAMO_CFG"] = args.config   # the scorer reads its render config when it is built
     rows = [json.loads(line) for line in (args.problems / "manifest.jsonl").read_text().splitlines() if line]
     assert all(row["index"] == i for i, row in enumerate(rows))
-    arms = json.loads(args.arms.read_text())
+    arms = [a for a in json.loads(args.arms.read_text()) if not args.seed or a["seed"] in args.seed]
     post_restore = set(json.loads(args.post_restore_ids.read_text()))
     variants = {}
     for line in (args.variants / "manifest.jsonl").read_text().splitlines():
@@ -279,12 +282,17 @@ def main():
     units = units[args.shard::args.nshards]
     pending = [(i, f, a) for i, f, a in units if not all(destination(args.out, w, arm, a["seed"], i).exists()
                                                           for w in truths[f] for arm in ARMS)]
+    if args.list_pending:
+        for i, f, a in pending:
+            print(i, f, a["seed"])
+        return
     print(json.dumps(dict(event="start", shard=args.shard, units=len(units), pending=len(pending))), flush=True)
     failures = 0
-    # One fresh process per unit: a long-lived worker keeps the memory high-water mark of the largest unit it ran
-    # (17 worlds' environments and caches for mass), and 56 such workers hit the 300 GB limit of SLURM 2055999.
-    with ProcessPoolExecutor(max_workers=max(1, min(args.workers, len(pending))), max_tasks_per_child=1,
-                             mp_context=multiprocessing.get_context("forkserver")) as pool:
+    # Long full runs give every unit its own process from outside (spar.sbatch: --list-pending, then one invocation
+    # per unit): a long-lived worker keeps the memory high-water mark of the largest unit it ran, and 56 such workers
+    # hit the 300 GB limit of SLURM 2055999. Python 3.11's max_tasks_per_child broke the pool on worker replacement.
+    with ProcessPoolExecutor(max_workers=max(1, min(args.workers, len(pending))),
+                             mp_context=multiprocessing.get_context("fork")) as pool:
         futures = {pool.submit(run_unit, args.problems, rows[i], f, a, variants[i], args.config, args.primitives,
                                post_restore, args.budget, truths[f], args.out): (i, f, a["seed"]) for i, f, a in pending}
         for future in as_completed(futures):
