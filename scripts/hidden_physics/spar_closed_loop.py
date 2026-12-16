@@ -41,6 +41,7 @@ import math
 import multiprocessing
 import os
 import random
+import resource
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -238,6 +239,7 @@ def run_unit(problems, row, family, arm_spec, variants, config, primitives, post
         temporary.replace(path)
     return dict(index=row["index"], family=family, seed=arm_spec["seed"], seconds=seconds, build=round(built, 1),
                 search_calls=unit.search_calls, push_calls=unit.push_calls, searches=len(unit.searches),
+                peak_rss_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
                 solved={f"{arm}|{truth}": r["solved"] for (truth, arm), r in runs.items()})
 
 
@@ -279,8 +281,10 @@ def main():
                                                           for w in truths[f] for arm in ARMS)]
     print(json.dumps(dict(event="start", shard=args.shard, units=len(units), pending=len(pending))), flush=True)
     failures = 0
-    with ProcessPoolExecutor(max_workers=max(1, min(args.workers, len(pending))),
-                             mp_context=multiprocessing.get_context("fork")) as pool:
+    # One fresh process per unit: a long-lived worker keeps the memory high-water mark of the largest unit it ran
+    # (17 worlds' environments and caches for mass), and 56 such workers hit the 300 GB limit of SLURM 2055999.
+    with ProcessPoolExecutor(max_workers=max(1, min(args.workers, len(pending))), max_tasks_per_child=1,
+                             mp_context=multiprocessing.get_context("forkserver")) as pool:
         futures = {pool.submit(run_unit, args.problems, rows[i], f, a, variants[i], args.config, args.primitives,
                                post_restore, args.budget, truths[f], args.out): (i, f, a["seed"]) for i, f, a in pending}
         for future in as_completed(futures):
