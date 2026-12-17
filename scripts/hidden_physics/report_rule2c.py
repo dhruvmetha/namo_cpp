@@ -66,9 +66,13 @@ def rule2c(items):
         verdict = "holds" if (drop > 0 and win_s >= drop / 2) or (rise > 0 and win_m >= rise / 2) else "fails"
     else:
         verdict = "under 2a"
+    # Share of each loss measure the arm wins back (2c needs 0.5 on either), and how far it is from that line: points
+    # of success or pushes of mean still missing. A share exists only where that measure lost something.
     return dict(pairs=len(items), spar_success_frozen=success(frozen), spar_success_world=success(spar),
                 spar_mean_frozen=mean(frozen), spar_mean_world=mean(spar), drop=drop, lost=lost, won=won, p=p,
                 rise=rise, arm_success=success(arm), arm_mean=mean(arm), win_success=win_s, win_mean=win_m,
+                share_success=win_s / drop if drop > 0 else None, share_mean=win_m / rise if rise > 0 else None,
+                short_success=drop / 2 - win_s if drop > 0 else None, short_mean=rise / 2 - win_m if rise > 0 else None,
                 verdict=verdict)
 
 
@@ -136,6 +140,7 @@ def main():
                 for s in seeds for w, i in cells if not (drop_prov and i in provisional)]
 
     counts = defaultdict(lambda: defaultdict(int))
+    failing = []
     for reading, use_oracle in (("oracle-solvable", True), ("all problems", False)):
         md.append(f"\n## Rule 2c, {reading}\n")
         md.append("Loss = SPAR frozen -> world. Win = arm minus SPAR in the world (success, points) and SPAR minus arm "
@@ -173,7 +178,20 @@ def main():
                         if mark:
                             counts[(arm, reading)]["changes without provisional"] += 1
                         out[f"{reading}/{name}/{row}/{arm}"] = dict(r, problem_worlds=len(cells), of=len(idx) * len(ws))
+                        if r["verdict"] == "fails":
+                            failing.append((arm, reading, name, row + flag, r))
                     md.append(line)
+
+    md.append("\n## Failing rows: how much of SPAR's loss each arm wins back\n")
+    md.append("Rule 2c holds at a share of 0.5 on either measure. Share = win / loss on that measure; short = points of "
+              "success (or pushes of mean) still missing to reach 0.5. A dash means that measure lost nothing.\n")
+    md += ["| arm | reading | level | row | n | drop (p) | win, share, short (success) | rise | win, share, short (pushes) |",
+           "|---|---|---|---|---|---|---|---|---|"]
+    fmt = lambda win, share, short, unit: "-" if share is None else f"{win:+.1f}{unit}, {share:.0%}, {short:.1f}{unit}"
+    for arm, reading, name, row, r in failing:
+        md.append(f"| {arm} | {reading} | {name} | {row} | {r['pairs']} | {r['drop']:+.1f} ({r['p']:.1e}) | "
+                  f"{fmt(r['win_success'], r['share_success'], r['short_success'], ' pts')} | {r['rise']:+.2f} | "
+                  f"{fmt(r['win_mean'], r['share_mean'], r['short_mean'], '')} |")
 
     md.append("\n## Frozen scene: each arm's cost against SPAR\n")
     md.append("Paired by problem and seed. Delta = arm minus SPAR; p = sign test on per-pair solved/unsolved.\n")
